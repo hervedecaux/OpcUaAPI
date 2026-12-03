@@ -1,0 +1,51 @@
+# Exemples d'appels (Visual Studio / VS Code REST Client). Lancer d'abord tools/OpcUaDemoServer.
+@base = http://localhost:5145
+@demo = nsu=urn:opcua-gateway:demo;s=
+
+### État du serveur OPC UA
+GET {{base}}/api/server/status
+
+### Navigation : dossier Objects
+GET {{base}}/api/nodes/browse
+
+### Navigation : dossier Demo
+GET {{base}}/api/nodes/browse?nodeId={{demo}}Demo
+
+### Lecture d'une valeur
+GET {{base}}/api/nodes/value?nodeId={{demo}}Demo.Temperature
+
+### Détails d'un nœud
+GET {{base}}/api/nodes/details?nodeId={{demo}}Demo.Setpoint
+
+### Lecture de plusieurs valeurs en GET (Excel)
+GET {{base}}/api/nodes/values?nodeId={{demo}}Demo.Temperature&nodeId=i=2258
+
+### Lecture groupée
+POST {{base}}/api/nodes/read
+Content-Type: application/json
+
+{ "nodeIds": ["{{demo}}Demo.Temperature", "{{demo}}Demo.Counter", "i=2258"] }
+
+### Écriture groupée (conversion automatique vers le type du nœud)
+POST {{base}}/api/nodes/write
+Content-Type: application/json
+
+{
+  "items": [
+    { "nodeId": "{{demo}}Demo.Setpoint", "value": 22.5 },
+    { "nodeId": "{{demo}}Demo.Message", "value": "Bonjour" },
+    { "nodeId": "{{demo}}Demo.Values", "value": [10, 20, 30] }
+  ]
+}
+
+### Appel de méthode
+POST {{base}}/api/nodes/call
+Content-Type: application/json
+
+{ "objectId": "{{demo}}Demo", "methodId": "{{demo}}Demo.Add", "inputArguments": [2, 40] }
+
+### Flux temps réel (Server-Sent Events)
+GET {{base}}/api/subscriptions/stream?nodeId={{demo}}Demo.Temperature&nodeId={{demo}}Demo.Counter&publishingIntervalMs=500
+
+### Santé
+GET {{base}}/health

@@ -1,0 +1,46 @@
+using System.Text.Json.Serialization;
+using OpcUaGateway.Api.Opc;
+using OpcUaGateway.Api.Options;
+using OpcUaGateway.Api.Security;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Configuration
+builder.Services.Configure<OpcUaOptions>(builder.Configuration.GetSection(OpcUaOptions.SectionName));
+builder.Services.Configure<ApiSecurityOptions>(builder.Configuration.GetSection(ApiSecurityOptions.SectionName));
+
+// OPC UA : une session partagée (singleton), ouverte au démarrage, reconnexion automatique.
+builder.Services.AddSingleton<OpcUaTelemetry>();
+builder.Services.AddSingleton<OpcUaSessionManager>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<OpcUaSessionManager>());
+builder.Services.AddSingleton<OpcUaClientService>();
+builder.Services.AddSingleton<OpcUaSubscriptionService>();
+
+// API
+builder.Services.AddControllers().AddJsonOptions(o => o.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull);
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull);
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<OpcUaExceptionHandler>();
+builder.Services.AddOpenApi();
+builder.Services.AddHealthChecks().AddCheck<OpcUaHealthCheck>("opcua");
+builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
+    p.WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? []).AllowAnyHeader().AllowAnyMethod()));
+
+var app = builder.Build();
+
+app.UseExceptionHandler();
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+    app.UseSwaggerUI(o => o.SwaggerEndpoint("/openapi/v1.json", "OPC UA Gateway API"));
+}
+
+app.UseCors();
+app.UseMiddleware<ApiKeyMiddleware>();
+app.MapControllers();
+app.MapHealthChecks("/health");
+
+app.Run();
+
+// Exposé pour les tests d'intégration (WebApplicationFactory).
+public partial class Program;

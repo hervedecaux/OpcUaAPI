@@ -1,0 +1,73 @@
+using Microsoft.AspNetCore.Mvc;
+using OpcUaGateway.Api.Models;
+using OpcUaGateway.Api.Opc;
+
+namespace OpcUaGateway.Api.Controllers;
+
+/// <summary>
+/// Accès aux nœuds OPC UA. Les NodeId contenant ';' et '=' sont passés en paramètre de requête
+/// (ex. /api/nodes/value?nodeId=ns=2;s=Machine.Temp), à encoder en URL côté client.
+/// </summary>
+[ApiController]
+[Route("api/nodes")]
+public sealed class NodesController(OpcUaClientService opc) : ControllerBase
+{
+    /// <summary>Lit la valeur d'un nœud.</summary>
+    [HttpGet("value")]
+    public async Task<ActionResult<NodeValueDto>> ReadValue([FromQuery] string nodeId, CancellationToken ct)
+        => (await opc.ReadValuesAsync([nodeId], ct))[0];
+
+    /// <summary>
+    /// Lit plusieurs valeurs en GET (pratique pour Excel / Power Query) :
+    /// /api/nodes/values?nodeId=ns=2;s=Canal1.Automate1.Temp&amp;nodeId=ns=2;s=Canal1.Automate1.Pression
+    /// </summary>
+    [HttpGet("values")]
+    public async Task<ActionResult<IReadOnlyList<NodeValueDto>>> ReadValuesGet([FromQuery] string[] nodeId, CancellationToken ct)
+    {
+        if (nodeId.Length == 0)
+        {
+            return ValidationProblem("Au moins un paramètre nodeId est requis.");
+        }
+        return Ok(await opc.ReadValuesAsync(nodeId, ct));
+    }
+
+    /// <summary>Lit plusieurs valeurs en un seul appel au serveur.</summary>
+    [HttpPost("read")]
+    public async Task<ActionResult<IReadOnlyList<NodeValueDto>>> ReadValues([FromBody] ReadValuesRequest request, CancellationToken ct)
+    {
+        if (request.NodeIds is not { Count: > 0 })
+        {
+            return ValidationProblem("NodeIds est obligatoire.");
+        }
+        return Ok(await opc.ReadValuesAsync(request.NodeIds, ct));
+    }
+
+    /// <summary>
+    /// Écrit une ou plusieurs valeurs. La valeur JSON est convertie vers le type OPC UA du nœud
+    /// (ex. 42 vers Int16, "12.5" vers Float, [1,2,3] vers un tableau).
+    /// </summary>
+    [HttpPost("write")]
+    public async Task<ActionResult<IReadOnlyList<WriteResultDto>>> WriteValues([FromBody] WriteValuesRequest request, CancellationToken ct)
+    {
+        if (request.Items is not { Count: > 0 })
+        {
+            return ValidationProblem("Items est obligatoire.");
+        }
+        return Ok(await opc.WriteValuesAsync(request.Items, ct));
+    }
+
+    /// <summary>Liste les enfants d'un nœud (par défaut le dossier Objects, i=85).</summary>
+    [HttpGet("browse")]
+    public async Task<ActionResult<BrowseResultDto>> Browse([FromQuery] string nodeId = "i=85", [FromQuery] bool allReferences = false, CancellationToken ct = default)
+        => await opc.BrowseAsync(nodeId, allReferences, ct);
+
+    /// <summary>Attributs principaux d'un nœud (classe, nom, type, droits d'accès, valeur).</summary>
+    [HttpGet("details")]
+    public async Task<ActionResult<NodeDetailsDto>> Details([FromQuery] string nodeId, CancellationToken ct)
+        => await opc.GetNodeDetailsAsync(nodeId, ct);
+
+    /// <summary>Appelle une méthode OPC UA. Les arguments sont typés d'après la définition de la méthode.</summary>
+    [HttpPost("call")]
+    public async Task<ActionResult<CallResultDto>> Call([FromBody] MethodCallRequest request, CancellationToken ct)
+        => await opc.CallMethodAsync(request, ct);
+}

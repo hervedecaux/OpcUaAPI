@@ -1,0 +1,8 @@
+bin/
+obj/
+.vs/
+*.user
+# Certificats OPC UA (clés privées) : ne jamais versionner
+pki/
+pki-server/
+appsettings.*.local.json
