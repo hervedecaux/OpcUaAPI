@@ -47,5 +47,23 @@ Content-Type: application/json
 ### Flux temps réel (Server-Sent Events)
 GET {{base}}/api/subscriptions/stream?nodeId={{demo}}Demo.Temperature&nodeId={{demo}}Demo.Counter&publishingIntervalMs=500
 
+### Acquisition : ajouter des nœuds à enregistrer dans IRIS
+PUT {{base}}/api/acquisition/nodes/batch
+Content-Type: application/json
+
+[
+  { "nodeId": "{{demo}}Demo.Temperature", "samplingIntervalMs": 500, "deadbandType": "Absolute", "deadbandValue": 0.5 },
+  { "nodeId": "{{demo}}Demo.Counter", "samplingIntervalMs": 1000 }
+]
+
+### Acquisition : état
+GET {{base}}/api/acquisition/status
+
+### Acquisition : export CSV de la dernière heure
+GET {{base}}/api/acquisition/samples?nodeId={{demo}}Demo.Temperature&format=csv
+
+### Acquisition : retirer un nœud
+DELETE {{base}}/api/acquisition/nodes?nodeId={{demo}}Demo.Counter
+
 ### Santé
 GET {{base}}/health

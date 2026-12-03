@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using OpcUaGateway.Api.Acquisition;
 using OpcUaGateway.Api.Opc;
 using OpcUaGateway.Api.Options;
 using OpcUaGateway.Api.Security;
@@ -15,6 +16,12 @@ builder.Services.AddSingleton<OpcUaSessionManager>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<OpcUaSessionManager>());
 builder.Services.AddSingleton<OpcUaClientService>();
 builder.Services.AddSingleton<OpcUaSubscriptionService>();
+
+// Acquisition : enregistrement des échantillons dans InterSystems IRIS.
+builder.Services.Configure<AcquisitionOptions>(builder.Configuration.GetSection(AcquisitionOptions.SectionName));
+builder.Services.AddSingleton<ISampleStore, IrisSampleStore>();
+builder.Services.AddSingleton<AcquisitionService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AcquisitionService>());
 
 // API
 builder.Services.AddControllers().AddJsonOptions(o => o.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull);

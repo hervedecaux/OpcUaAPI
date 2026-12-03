@@ -19,8 +19,12 @@ public sealed class ApiKeyMiddleware(RequestDelegate next, IOptions<ApiSecurityO
         .Select(k => (k, Encoding.UTF8.GetBytes(k.Key)))
         .ToArray();
 
-    /// <summary>Routes qui modifient l'état du serveur OPC UA.</summary>
+    /// <summary>Routes qui modifient l'état du serveur OPC UA ou la configuration de l'acquisition.</summary>
     private static readonly PathString[] WriteRoutes = ["/api/nodes/write", "/api/nodes/call"];
+
+    private static bool IsWriteRequest(HttpRequest request)
+        => WriteRoutes.Any(r => request.Path.StartsWithSegments(r))
+           || (request.Path.StartsWithSegments("/api/acquisition") && !HttpMethods.IsGet(request.Method));
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -38,7 +42,7 @@ public sealed class ApiKeyMiddleware(RequestDelegate next, IOptions<ApiSecurityO
             return;
         }
 
-        if (!entry.CanWrite && WriteRoutes.Any(r => context.Request.Path.StartsWithSegments(r)))
+        if (!entry.CanWrite && IsWriteRequest(context.Request))
         {
             logger.LogWarning("Écriture refusée pour le client {Client} (clé en lecture seule) : {Path}", entry.Name, context.Request.Path);
             await Reject(context, HttpStatus.Status403Forbidden, "Cette clé d'API est en lecture seule.");

@@ -52,7 +52,8 @@ public sealed class OpcUaSubscriptionService(OpcUaSessionManager sessions, ILogg
             {
                 if (e.NotificationValue is MonitoredItemNotification n)
                 {
-                    var dto = OpcUaClientService.ToDto(monitoredItem.DisplayName, n.Value, session.MessageContext);
+                    var context = monitoredItem.Subscription?.Session?.MessageContext ?? sessions.CurrentSession?.MessageContext ?? session.MessageContext;
+                    var dto = OpcUaClientService.ToDto(monitoredItem.DisplayName, n.Value, context);
                     channel.Writer.TryWrite(new DataChangeDto(dto.NodeId, dto.Value, dto.StatusCode, dto.IsGood, dto.SourceTimestamp));
                 }
             };

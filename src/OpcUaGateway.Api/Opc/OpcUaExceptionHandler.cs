@@ -14,6 +14,7 @@ public sealed class OpcUaExceptionHandler(IProblemDetailsService problemDetails,
         (int status, string title, string? opcStatus) = exception switch
         {
             OpcUaUnavailableException => (HttpStatus.Status503ServiceUnavailable, "Serveur OPC UA indisponible", null),
+            OpcUaGateway.Api.Acquisition.AcquisitionUnavailableException => (HttpStatus.Status503ServiceUnavailable, "Acquisition indisponible", null),
             ArgumentException => (HttpStatus.Status400BadRequest, "Requête invalide", null),
             ServiceResultException sre => (MapStatus(sre.StatusCode), "Erreur OPC UA", OpcUaClientService.StatusCodeName(sre.StatusCode)),
             _ => (0, string.Empty, null),

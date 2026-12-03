@@ -33,6 +33,9 @@ Hors Development, elle vise Kepware (`opc.tcp://localhost:49320` par défaut) : 
 | POST | `/api/nodes/write` | Écriture groupée `{ "items": [{ "nodeId", "value" }] }` |
 | POST | `/api/nodes/call` | Appel de méthode `{ "objectId", "methodId", "inputArguments": [...] }` |
 | GET | `/api/subscriptions/stream?nodeId=...&nodeId=...` | Flux temps réel (Server-Sent Events) |
+| GET | `/api/acquisition/status` | État de l'acquisition (compteurs, tampon, erreurs, état par nœud) |
+| GET / PUT / DELETE | `/api/acquisition/nodes` | Liste des nœuds enregistrés en base (ajout, modification, retrait) |
+| GET | `/api/acquisition/samples?nodeId=...&from=...&to=...&format=csv` | Export des échantillons enregistrés |
 | GET | `/health` | Healthy / Degraded (reconnexion) / Unhealthy |
 
 **NodeId** : `ns=2;s=Machine.Temp`, `i=2258`, ou `nsu=<uri de l'espace de noms>;s=Machine.Temp`
@@ -64,6 +67,95 @@ Un abonnement OPC UA est créé pour chaque flux et supprimé à la déconnexion
 
 Ne pas stocker le mot de passe en clair : utiliser `dotnet user-secrets`, des variables d'environnement
 (`OpcUa__Password`) ou un coffre (Azure Key Vault...).
+
+## Acquisition de données vers InterSystems IRIS
+
+Un service en tâche de fond enregistre dans IRIS les valeurs d'une liste de nœuds, pour les statistiques,
+le reporting ou l'entraînement de modèles.
+
+**Fonctionnement**
+1. La liste des nœuds est stockée dans IRIS (table `OpcUa.AcqNode`) et se gère par l'API : elle survit aux redémarrages.
+2. L'API crée un abonnement OPC UA dédié. Chaque nœud a sa période d'échantillonnage et un deadband optionnel :
+   le serveur (Kepware) n'envoie une valeur que si elle a varié de plus que le seuil, ce qui réduit fortement le volume.
+3. Les échantillons passent par un tampon mémoire puis sont écrits **par lots** (500 lignes ou toutes les secondes, dans une transaction).
+4. Si IRIS est indisponible, le lot est réessayé (attente progressive jusqu'à 30 s) pendant que le tampon continue de se remplir
+   (200 000 échantillons par défaut ; au-delà, les plus anciens sont perdus et comptés dans `samplesDropped`).
+5. Après une coupure OPC UA, l'abonnement est recréé automatiquement (vérification toutes les 5 s).
+
+**Configurer les nœuds**
+
+```http
+PUT /api/acquisition/nodes
+{ "nodeId": "ns=2;s=Channel1.Device1.Temperature", "displayName": "Température four",
+  "samplingIntervalMs": 500, "deadbandType": "Absolute", "deadbandValue": 0.1 }
+```
+
+- `deadbandType` : `None` (chaque changement), `Absolute` (seuil dans l'unité du tag) ou `Percent` (% de la plage EURange, si le tag la définit).
+- `enabled: false` suspend un nœud sans le supprimer. `PUT /api/acquisition/nodes/batch` accepte une liste.
+- `DELETE /api/acquisition/nodes?nodeId=...` arrête le monitoring ; l'historique est conservé.
+- `GET /api/acquisition/status` indique pour chaque nœud s'il est accepté par le serveur (`BadNodeIdUnknown` si le tag n'existe pas).
+- Ces routes de modification exigent une clé d'API en lecture-écriture.
+
+**Schéma IRIS** (créé automatiquement au démarrage, schéma SQL configurable via `Acquisition:Schema`) :
+
+```sql
+CREATE TABLE OpcUa.AcqNode (
+    NodeKey INTEGER IDENTITY, NodeId VARCHAR(1024) COLLATE EXACT NOT NULL UNIQUE, DisplayName VARCHAR(256),
+    SamplingIntervalMs INTEGER, DeadbandType VARCHAR(16), DeadbandValue DOUBLE, Enabled BIT, CreatedUtc POSIXTIME)
+
+CREATE TABLE OpcUa.Sample (
+    NodeKey    INTEGER NOT NULL,     -- référence AcqNode.NodeKey
+    SourceTime POSIXTIME NOT NULL,   -- horodatage de l'automate, UTC, microseconde
+    ServerTime POSIXTIME,            -- horodatage Kepware, UTC
+    NumValue   DOUBLE,               -- valeurs numériques et booléennes (0/1)
+    TextValue  VARCHAR(32000),       -- texte, tableaux et structures en JSON
+    StatusCode BIGINT NOT NULL,      -- code qualité OPC UA (0 = Good)
+    IsGood     BIT NOT NULL)
+CREATE INDEX SampleNodeTimeIdx ON OpcUa.Sample (NodeKey, SourceTime)
+```
+
+Format « long » (une ligne par échantillon) : il accepte n'importe quel nombre de tags sans changer le schéma.
+Pour un jeu de données d'apprentissage « large » (une colonne par tag, pas de temps régulier), ré-échantillonner
+côté Python (`pandas.pivot_table` + `resample`) ou en SQL par fenêtre de temps. Exemple de moyenne par minute :
+
+```sql
+SELECT n.NodeId, DATEADD('mi', DATEDIFF('mi', '2000-01-01', s.SourceTime), '2000-01-01') AS Periode,
+       AVG(s.NumValue) AS Moyenne, MIN(s.NumValue) AS Mini, MAX(s.NumValue) AS Maxi, COUNT(*) AS Nb
+FROM OpcUa.Sample s JOIN OpcUa.AcqNode n ON n.NodeKey = s.NodeKey
+WHERE s.IsGood = 1 AND s.SourceTime >= '2026-12-01'
+GROUP BY n.NodeId, DATEADD('mi', DATEDIFF('mi', '2000-01-01', s.SourceTime), '2000-01-01')
+```
+
+Pistes pour les gros volumes : index columnar sur `NumValue` (`CREATE COLUMNAR INDEX ...`) pour accélérer les agrégations,
+purge ou archivage périodique des anciennes données, et IntegratedML ou Embedded Python d'IRIS pour entraîner des modèles sur place.
+
+**Export** : `GET /api/acquisition/samples?nodeId=...&from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&format=csv`
+(JSON par défaut, 100 000 lignes maximum par appel, paramètre `limit`).
+
+**Configuration** (section `Acquisition`) :
+
+| Clé | Défaut | Rôle |
+|---|---|---|
+| `Enabled` | `true` | Active le service |
+| `ConnectionString` | vide (service inactif) | `Server=hote-iris;Port=1972;Namespace=USER;User ID=...;Password=...` |
+| `Schema` | `OpcUa` | Schéma SQL des tables |
+| `BatchSize` / `FlushIntervalMs` | 500 / 1000 | Taille et délai max d'un lot |
+| `MaxBufferSize` | 200000 | Tampon mémoire si IRIS est indisponible |
+| `PublishingIntervalMs` / `QueueSize` | 1000 / 100 | Abonnement OPC UA (la file par nœud évite de perdre des valeurs entre deux publications) |
+
+Le compte IRIS doit pouvoir créer des tables dans le schéma au premier démarrage (ou créer les tables à l'avance
+avec le script ci-dessus), puis lire et écrire dedans. Comme pour l'API, la chaîne de connexion se met en
+variable d'environnement (`Acquisition__ConnectionString`) ou en user-secrets, pas dans le dépôt.
+
+**Tester en local** avec IRIS Community dans Docker (c'est la configuration de `appsettings.Development.json`) :
+
+```bash
+docker run -d --name iris -p 1972:1972 -p 52773:52773 intersystems/iris-community:latest-em
+# Au premier lancement, le mot de passe par défaut (_SYSTEM / SYS) est expiré :
+docker exec iris bash -c "echo 'do ##class(Security.Users).UnExpireUserPasswords(\"*\")' | iris session iris -U %SYS"
+```
+
+Portail de gestion : http://localhost:52773/csp/sys/UtilHome.csp
 
 ## Sécurité de l'API : clés par client
 
@@ -136,7 +228,7 @@ En production (`AutoAcceptUntrustedCertificates = false`) :
 
 ```
 src/OpcUaGateway.Api
-├── Controllers/            ServerController, NodesController, SubscriptionsController
+├── Controllers/            ServerController, NodesController, SubscriptionsController, AcquisitionController
 ├── Opc/
 │   ├── OpcUaSessionManager       session partagée, certificat, keep-alive, reconnexion automatique
 │   ├── OpcUaClientService        lecture / écriture / browse / détails / méthodes
@@ -144,6 +236,10 @@ src/OpcUaGateway.Api
 │   ├── VariantJson               conversions Variant <-> JSON
 │   ├── OpcUaExceptionHandler     erreurs OPC UA vers ProblemDetails
 │   └── OpcUaHealthCheck          /health
+├── Acquisition/
+│   ├── AcquisitionService        abonnement d'acquisition, tampon, écriture par lots, supervision
+│   ├── ISampleStore              contrat de stockage (autre base possible)
+│   └── IrisSampleStore           implémentation InterSystems IRIS (ADO.NET)
 ├── Security/ApiKeyMiddleware.cs
 └── Options/OpcUaOptions.cs
 tools/OpcUaDemoServer       serveur OPC UA de test (variables simulées + méthode Add)
