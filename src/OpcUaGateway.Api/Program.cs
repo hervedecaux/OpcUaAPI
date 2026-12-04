@@ -35,6 +35,10 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 
 var app = builder.Build();
 
+// Indique dans les journaux quel environnement et quel serveur OPC UA sont utilisés.
+app.Logger.LogInformation("Environnement : {Environment}, serveur OPC UA : {Endpoint}",
+    app.Environment.EnvironmentName, app.Configuration["OpcUa:EndpointUrl"]);
+
 app.UseExceptionHandler();
 if (app.Environment.IsDevelopment())
 {

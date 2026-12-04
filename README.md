@@ -35,6 +35,31 @@ Ensuite, ouvrir `http://localhost:5145/swagger` ou utiliser `src/OpcUaGateway.Ap
 En Development, l'API se connecte au serveur de démo (`opc.tcp://localhost:4840`).
 Hors Development, elle vise Kepware (`opc.tcp://localhost:49320` par défaut) : adapter `OpcUa:EndpointUrl` dans `appsettings.json`.
 
+## Configuration par environnement et déploiement
+
+ASP.NET Core choisit ses fichiers de configuration selon la variable `ASPNETCORE_ENVIRONMENT`, **pas** selon le mode
+de compilation Debug / Release :
+
+| Fichier | Chargé quand | Contenu |
+|---|---|---|
+| `appsettings.json` | toujours | valeurs communes |
+| `appsettings.Development.json` | `ASPNETCORE_ENVIRONMENT=Development` | serveur de démo, IRIS local (jamais publié) |
+| `appsettings.Production.json` | `Production`, ou variable absente | Kepware de production `opc.tcp://10.0.1.98:49320` |
+| variables d'environnement (`OpcUa__EndpointUrl`...) | toujours, priorité maximale | secrets, surcharges propres à un serveur |
+
+La publication Release écrit `ASPNETCORE_ENVIRONMENT=Production` dans le `web.config` généré pour IIS
+(propriété `EnvironmentName` du `.csproj`). Au démarrage, le journal affiche l'environnement et le serveur OPC UA utilisés :
+`Environnement : Production, serveur OPC UA : opc.tcp://10.0.1.98:49320`.
+
+**Déploiement IIS**
+- Le dossier `pki` est créé à côté de la DLL : le compte du pool d'applications (`IIS AppPool\<nom du pool>`) doit pouvoir y écrire.
+- Le serveur de production a son propre certificat client : l'approuver dans Kepware (*Trusted Clients*) au premier démarrage.
+  Côté API, `AutoAcceptUntrustedCertificates` vaut `false` en production : déplacer le certificat Kepware de `pki\rejected\certs`
+  vers `pki\trusted\certs`, puis recycler le pool.
+- Chaîne de connexion IRIS, clés d'API, compte Kepware : à définir en variables d'environnement, dans le `web.config` du serveur
+  (`<environmentVariable name="Acquisition__ConnectionString" value="..." />`) ou dans *Éditeur de configuration* IIS, pas dans le dépôt.
+- Pour lire les journaux sous IIS : `stdoutLogEnabled="true"` dans le `web.config` (dossier `logs` à créer).
+
 ## Endpoints
 
 | Méthode | Route | Rôle |

@@ -103,7 +103,7 @@ public sealed class OpcUaSessionManager : IHostedService, IAsyncDisposable
     {
         var configuration = _configuration ?? throw new InvalidOperationException("Configuration OPC UA non initialisée.");
 
-        _logger.LogInformation("Connexion à {Endpoint} (sécurité : {Security})...", _options.EndpointUrl, _options.UseSecurity);
+        _logger.LogInformation("Connexion à {Endpoint} (sécurité : {Security}, certificats : {Pki})...", _options.EndpointUrl, _options.UseSecurity, _configuration?.SecurityConfiguration.ApplicationCertificate.StorePath);
 
         var endpointDescription = await CoreClientUtils.SelectEndpointAsync(
             configuration, _options.EndpointUrl, _options.UseSecurity, _telemetry, cancellationToken).ConfigureAwait(false)
@@ -185,7 +185,10 @@ public sealed class OpcUaSessionManager : IHostedService, IAsyncDisposable
 
     private async Task<ApplicationConfiguration> CreateConfigurationAsync(CancellationToken cancellationToken)
     {
-        var pki = Path.GetFullPath(_options.PkiRoot);
+        // Chemin relatif résolu par rapport au dossier de l'application (sous IIS, le dossier courant est inetsrv).
+        var pki = Path.IsPathRooted(_options.PkiRoot)
+            ? _options.PkiRoot
+            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, _options.PkiRoot));
         var configuration = new ApplicationConfiguration(_telemetry)
         {
             ApplicationName = _options.ApplicationName,

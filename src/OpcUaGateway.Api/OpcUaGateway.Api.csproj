@@ -13,4 +13,15 @@
     <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="11.0.1" />
   </ItemGroup>
 
+  <!-- Publication Release : force ASPNETCORE_ENVIRONMENT=Production dans le web.config généré pour IIS
+       (prend le pas sur une éventuelle variable système "Development" du serveur). -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <EnvironmentName>Production</EnvironmentName>
+  </PropertyGroup>
+
+  <!-- Le fichier de développement (serveur de démo, IRIS local) n'est pas publié. -->
+  <ItemGroup>
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
 </Project>
