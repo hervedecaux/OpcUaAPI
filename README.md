@@ -15,6 +15,21 @@ dotnet run --project tools/OpcUaDemoServer
 dotnet run --project src/OpcUaGateway.Api --launch-profile http
 ```
 
+### Développer contre le Kepware de production
+
+Le profil de lancement `kepware-production` (`src/OpcUaGateway.Api/Properties/launchSettings.json`) garde
+l'environnement Development (Swagger, certificats acceptés automatiquement) mais vise le Kepware de production :
+
+1. Remplacer `SERVEUR-KEPWARE` par le nom ou l'IP du serveur dans `OpcUa__EndpointUrl`.
+2. Choisir `kepware-production` dans la liste de démarrage de Visual Studio, ou `dotnet run --launch-profile kepware-production`.
+3. Si Kepware exige un compte, le mettre en user-secrets (jamais dans le profil, qui est versionné) :
+   `dotnet user-secrets set "OpcUa:UserName" "..."` et `dotnet user-secrets set "OpcUa:Password" "..."`.
+4. Au premier lancement, approuver le certificat `OpcUaGateway` de votre poste dans Kepware
+   (*OPC UA Configuration Manager* → *Trusted Clients* → *Trust*).
+
+Attention : les écritures et appels de méthodes agissent alors sur les automates réels (préférer un compte Kepware
+en lecture seule). L'acquisition continue d'écrire dans l'IRIS local de `appsettings.Development.json`.
+
 Ensuite, ouvrir `http://localhost:5145/swagger` ou utiliser `src/OpcUaGateway.Api/OpcUaGateway.Api.http`.
 
 En Development, l'API se connecte au serveur de démo (`opc.tcp://localhost:4840`).
