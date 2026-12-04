@@ -74,6 +74,8 @@ Un abonnement OPC UA est créé pour chaque flux et supprimé à la déconnexion
 | `EndpointUrl` | `opc.tcp://localhost:4840` | Adresse du serveur |
 | `UseSecurity` | `true` | Choisit l'endpoint le plus sécurisé (SignAndEncrypt). `false` = SecurityMode None |
 | `AutoAcceptUntrustedCertificates` | `false` (`true` en Development) | Accepte automatiquement le certificat serveur |
+| `RejectSha1SignedCertificates` | `true` (`false` en Development) | Refuse les certificats serveur signés en SHA1 |
+| `MinimumCertificateKeySize` | `2048` | Taille de clé minimale du certificat serveur |
 | `UserName` / `Password` | vide | Authentification utilisateur OPC UA (anonyme si vide) |
 | `PkiRoot` | `pki` | Magasins de certificats (`own`, `trusted`, `issuer`, `rejected`) |
 | `SessionTimeoutMs`, `OperationTimeoutMs`, `ReconnectPeriodMs`, `DefaultPublishingIntervalMs` | | Délais |
@@ -210,6 +212,13 @@ le middleware peut être remplacé par une authentification JWT / Entra ID sans 
 - **Authentification** : Kepware accepte l'anonyme par défaut. Pour un compte, l'activer dans les propriétés du projet
   (*OPC UA* → *Allow anonymous login* = No) et renseigner `OpcUa:UserName` / `OpcUa:Password`
   avec un utilisateur créé dans *User Manager*.
+- **Erreur `BadCertificatePolicyCheckFailed` / « SHA1 signed certificates are not trusted »** : le certificat de Kepware
+  est signé en SHA1 (anciennes installations). Solution propre : régénérer le certificat d'instance dans
+  *OPC UA Configuration Manager* → *Instance Certificates* → *Reissue Certificate* (SHA256), puis l'approuver à nouveau.
+  En attendant : `OpcUa:RejectSha1SignedCertificates = false` (déjà le cas en Development), et si la clé fait moins de
+  2048 bits, `OpcUa:MinimumCertificateKeySize = 1024`.
+- **Sans sécurité** (`OpcUa:UseSecurity = false`) : connexion en SecurityMode None, comme un client de test configuré
+  sans sécurité. À réserver au réseau isolé, les échanges circulent en clair.
 - **Écriture** : le tag doit être en *Read/Write* dans Kepware, sinon l'API renvoie `BadNotWritable` / 403.
 
 ## Excel (Power Query)

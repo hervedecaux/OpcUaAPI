@@ -217,8 +217,8 @@ public sealed class OpcUaSessionManager : IHostedService, IAsyncDisposable
                 },
                 AutoAcceptUntrustedCertificates = _options.AutoAcceptUntrustedCertificates,
                 AddAppCertToTrustedStore = false,
-                RejectSHA1SignedCertificates = true,
-                MinimumCertificateKeySize = 2048,
+                RejectSHA1SignedCertificates = _options.RejectSha1SignedCertificates,
+                MinimumCertificateKeySize = _options.MinimumCertificateKeySize,
             },
             TransportConfigurations = new TransportConfigurationCollection(),
             TransportQuotas = new TransportQuotas { OperationTimeout = _options.OperationTimeoutMs },
@@ -233,6 +233,12 @@ public sealed class OpcUaSessionManager : IHostedService, IAsyncDisposable
             {
                 _logger.LogWarning("Certificat serveur non approuvé accepté automatiquement : {Subject}", e.Certificate.Subject);
                 e.Accept = true;
+            }
+            else if (!e.Accept && e.Error.StatusCode == StatusCodes.BadCertificatePolicyCheckFailed)
+            {
+                _logger.LogError("Certificat serveur refusé ({Status}) : {Subject}. Il est probablement signé en SHA1 ou avec une clé trop courte : "
+                    + "régénérez-le en SHA256 côté serveur, ou réglez OpcUa:RejectSha1SignedCertificates / OpcUa:MinimumCertificateKeySize.",
+                    e.Error.StatusCode, e.Certificate.Subject);
             }
             else if (!e.Accept)
             {

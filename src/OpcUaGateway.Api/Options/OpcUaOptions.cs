@@ -19,6 +19,15 @@ public sealed class OpcUaOptions
     /// <summary>Accepte automatiquement le certificat du serveur s'il n'est pas encore approuvé. À éviter en production.</summary>
     public bool AutoAcceptUntrustedCertificates { get; set; }
 
+    /// <summary>
+    /// Refuse les certificats serveur signés en SHA1 (défaut : true, recommandé).
+    /// Certains Kepware anciens ont un certificat SHA1 : mettre false le temps de régénérer le certificat en SHA256.
+    /// </summary>
+    public bool RejectSha1SignedCertificates { get; set; } = true;
+
+    /// <summary>Taille de clé minimale acceptée pour le certificat serveur (bits). Abaisser à 1024 pour un certificat Kepware ancien.</summary>
+    public ushort MinimumCertificateKeySize { get; set; } = 2048;
+
     /// <summary>Dossier racine des magasins de certificats (own, trusted, issuer, rejected).</summary>
     public string PkiRoot { get; set; } = "pki";
 
