@@ -75,6 +75,8 @@ La publication Release écrit `ASPNETCORE_ENVIRONMENT=Production` dans le `web.c
 | POST | `/api/nodes/write` | Écriture groupée `{ "items": [{ "nodeId", "value" }] }` |
 | POST | `/api/nodes/call` | Appel de méthode `{ "objectId", "methodId", "inputArguments": [...] }` |
 | GET | `/api/subscriptions/stream?nodeId=...&nodeId=...` | Flux temps réel (Server-Sent Events) |
+| GET | `/api/subscriptions/hub` | État de l'abonnement partagé du hub SignalR |
+| WS | `/hubs/opcua` | Hub SignalR temps réel (voir plus bas) |
 | GET | `/api/acquisition/status` | État de l'acquisition (compteurs, tampon, erreurs, état par nœud) |
 | GET / PUT / DELETE | `/api/acquisition/nodes` | Liste des nœuds enregistrés en base (ajout, modification, retrait) |
 | GET | `/api/acquisition/samples?nodeId=...&from=...&to=...&format=csv` | Export des échantillons enregistrés |
@@ -93,6 +95,119 @@ Un abonnement OPC UA est créé pour chaque flux et supprimé à la déconnexion
 
 **Erreurs** : réponses `ProblemDetails` avec le code OPC UA dans `opcUaStatus`.
 400 (NodeId ou valeur invalide), 403 (accès refusé), 404 (nœud inconnu), 503 (serveur indisponible / reconnexion), 502 (autre erreur OPC UA).
+
+## Temps réel avec SignalR (`/hubs/opcua`)
+
+En plus du flux SSE, l'API expose un hub SignalR. Différences avec SSE :
+
+- **abonnement à la volée** : le client ajoute ou retire des nœuds sur la même connexion, sans la rouvrir ;
+- **un seul abonnement OPC UA partagé** : chaque nœud n'est monitoré qu'une fois, quel que soit le nombre
+  de clients qui l'écoutent (compteur de références). Le monitored item est supprimé quand plus personne n'écoute ;
+- **groupes SignalR par nœud** (`node:{nodeId}`) : chaque changement n'est envoyé qu'aux clients concernés ;
+- **dernière valeur connue** renvoyée immédiatement à un client qui rejoint un nœud déjà suivi ;
+- **écriture** possible par le hub (refusée avec une clé en lecture seule) ;
+- l'abonnement partagé est recréé automatiquement après une perte de la session OPC UA, sans action des clients.
+
+| Méthode du hub | Rôle |
+|---|---|
+| `Subscribe(nodeIds[])` | S'abonne à des nœuds. Retourne pour chacun `{ nodeId, ok, status, lastValue }` (`status` : `Good`, `Pending` si le serveur OPC UA est momentanément indisponible, ou un code `Bad...` si le nœud est refusé) |
+| `SubscribeEquipment(nodeId, maxVariables?)` | S'abonne à toutes les variables sous un équipement (même exploration que `/api/nodes/browse/variables`). Retourne `{ variables, results }` : pratique pour remplir une grille |
+| `Unsubscribe(nodeIds[])` / `UnsubscribeAll()` | Se désabonne (retourne les nœuds retirés) |
+| `GetSubscriptions()` | Nœuds suivis par la connexion |
+| `Read(nodeIds[])` | Lecture ponctuelle (comme `POST /api/nodes/read`) |
+| `Write(items[])` | Écriture `[{ nodeId, value }]` (comme `POST /api/nodes/write`) |
+
+Message envoyé par le serveur : **`DataChange`** `{ nodeId, value, statusCode, isGood, sourceTimestamp }`.
+À la déconnexion, les abonnements du client sont libérés automatiquement.
+Diagnostic : `GET /api/subscriptions/hub` (nœuds suivis, nombre de clients par nœud).
+
+**Authentification** : la même clé d'API que l'API REST, au choix `?apiKey=` dans l'URL du hub,
+`accessTokenFactory` (en-tête `Authorization: Bearer` / `?access_token=` en WebSocket) ou l'en-tête `X-Api-Key`
+(client .NET uniquement : un navigateur ne peut pas ajouter d'en-tête à une WebSocket).
+Une clé est lue une fois à l'ouverture de la connexion.
+
+**CORS** : pour un client navigateur sur un autre domaine, ajouter son origine dans `Cors:AllowedOrigins`.
+
+Réglages (section `Realtime`, tous facultatifs) :
+
+| Clé | Défaut | Rôle |
+|---|---|---|
+| `PublishingIntervalMs` | `OpcUa:DefaultPublishingIntervalMs` | Intervalle de publication de l'abonnement partagé |
+| `SamplingIntervalMs` | = publication | Intervalle d'échantillonnage des nœuds |
+| `MaxNodesPerConnection` | 5000 | Nombre maximal de nœuds par connexion |
+| `SupervisionIntervalMs` | 5000 | Vérification de l'abonnement (recréation après reconnexion OPC UA) |
+
+Remarque : le partage se fait sur le texte exact du NodeId. `ns=2;s=Temp` et `nsu=...;s=Temp` désignent
+le même nœud mais donnent deux monitored items : utiliser la même forme dans toutes les applications.
+
+### Client JavaScript (`@microsoft/signalr`) avec une grille Telerik / Kendo
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@11.0.0/dist/browser/signalr.min.js"></script>
+<script type="module">
+  const connection = new signalR.HubConnectionBuilder()
+    .withUrl("https://passerelle-opc/hubs/opcua", { accessTokenFactory: () => "<clé d'API>" })
+    .withAutomaticReconnect()
+    .build();
+
+  // Mise à jour de la ligne de la grille correspondant au nœud (dataSource Kendo dont l'id est nodeId).
+  connection.on("DataChange", change => {
+    const grid = $("#grid").data("kendoGrid");
+    const row = grid.dataSource.get(change.nodeId);
+    if (row) {
+      row.set("value", change.value);
+      row.set("statusCode", change.statusCode);
+      row.set("sourceTimestamp", change.sourceTimestamp);
+    }
+  });
+
+  // Après une reconnexion SignalR, la connexion est nouvelle : il faut se réabonner.
+  const nodes = ["ns=2;s=Canal1.Automate1.Temp", "ns=2;s=Canal1.Automate1.Pression"];
+  connection.onreconnected(() => connection.invoke("Subscribe", nodes));
+
+  await connection.start();
+  const results = await connection.invoke("Subscribe", nodes);
+  results.filter(r => !r.ok).forEach(r => console.warn("Refusé :", r.nodeId, r.status));
+
+  // Ou toutes les variables d'un équipement :
+  // const eq = await connection.invoke("SubscribeEquipment", "ns=2;s=Canal1.Automate1", null);
+  // grid.dataSource.data(eq.variables.map(v => ({ nodeId: v.nodeId, name: v.name, value: null })));
+
+  // Écriture (clé en lecture/écriture) :
+  // await connection.invoke("Write", [{ nodeId: "ns=2;s=Canal1.Automate1.Consigne", value: 42 }]);
+  // Désabonnement à la volée :
+  // await connection.invoke("Unsubscribe", ["ns=2;s=Canal1.Automate1.Pression"]);
+</script>
+```
+
+Le modèle de la grille doit déclarer `nodeId` comme identifiant (`.Model(m => m.Id("nodeId"))` avec les helpers
+Telerik UI for ASP.NET Core, ou `schema.model.id: "nodeId"` en JavaScript) pour que `dataSource.get()` retrouve la ligne.
+
+### Client .NET (`Microsoft.AspNetCore.SignalR.Client`)
+
+Pour une application ASP.NET Core qui relaie les valeurs vers son propre hub, ou une appli Blazor / console :
+
+```csharp
+using Microsoft.AspNetCore.SignalR.Client;
+
+var connection = new HubConnectionBuilder()
+    .WithUrl("https://passerelle-opc/hubs/opcua", o => o.Headers.Add("X-Api-Key", "<clé d'API>"))
+    .WithAutomaticReconnect()
+    .Build();
+
+connection.On<DataChange>("DataChange", c => Console.WriteLine($"{c.NodeId} = {c.Value} ({c.StatusCode})"));
+
+string[] nodes = ["ns=2;s=Canal1.Automate1.Temp", "ns=2;s=Canal1.Automate1.Pression"];
+connection.Reconnected += _ => connection.InvokeAsync("Subscribe", nodes); // nouvelle connexion : on se réabonne
+
+await connection.StartAsync();
+await connection.InvokeAsync("Subscribe", nodes);
+
+// Écriture
+await connection.InvokeAsync("Write", new[] { new { nodeId = "ns=2;s=Canal1.Automate1.Consigne", value = 42 } });
+
+public sealed record DataChange(string NodeId, System.Text.Json.JsonElement? Value, string StatusCode, bool IsGood, DateTime? SourceTimestamp);
+```
 
 ## Configuration (`appsettings.json`, section `OpcUa`)
 
@@ -203,10 +318,10 @@ Portail de gestion : http://localhost:52773/csp/sys/UtilHome.csp
 
 ## Sécurité de l'API : clés par client
 
-Dès qu'au moins une clé est déclarée, toutes les routes `/api` exigent l'en-tête `X-Api-Key`
+Dès qu'au moins une clé est déclarée, toutes les routes `/api` et le hub `/hubs/opcua` exigent l'en-tête `X-Api-Key`
 (ou `?apiKey=` pour `EventSource`, qui ne sait pas envoyer d'en-tête). `/health` reste ouvert.
 Chaque client a sa propre clé, en lecture seule ou en lecture/écriture : une clé lecture seule
-reçoit un 403 sur `/api/nodes/write` et `/api/nodes/call`.
+reçoit un 403 sur `/api/nodes/write` et `/api/nodes/call`, et une erreur sur la méthode `Write` du hub.
 
 ```json
 "ApiSecurity": {
@@ -309,6 +424,9 @@ src/OpcUaGateway.Api
 │   ├── AcquisitionService        abonnement d'acquisition, tampon, écriture par lots, supervision
 │   ├── ISampleStore              contrat de stockage (autre base possible)
 │   └── IrisSampleStore           implémentation InterSystems IRIS (ADO.NET)
+├── Realtime/
+│   ├── OpcUaHub                  hub SignalR /hubs/opcua (abonnement à la volée, lecture, écriture)
+│   └── SharedSubscriptionManager abonnement OPC UA partagé, compteur de références par nœud, supervision
 ├── Security/ApiKeyMiddleware.cs
 └── Options/OpcUaOptions.cs
 tools/OpcUaDemoServer       serveur OPC UA de test (variables simulées + méthode Add)

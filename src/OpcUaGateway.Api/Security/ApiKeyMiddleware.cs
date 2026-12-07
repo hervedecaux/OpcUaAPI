@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
@@ -7,12 +8,20 @@ namespace OpcUaGateway.Api.Security;
 
 /// <summary>
 /// Protection de l'API par clés (en-tête X-Api-Key, ou paramètre ?apiKey= pour EventSource qui ne gère pas les en-têtes).
+/// Le hub SignalR (/hubs) est protégé de la même façon ; il accepte aussi la clé passée par accessTokenFactory
+/// (en-tête Authorization: Bearer, ou ?access_token= pour les WebSockets).
 /// Chaque clé a un nom et un droit : lecture seule ou lecture/écriture.
 /// Inactive si ApiSecurity:Keys est vide. Peut être remplacée plus tard par JWT / Entra ID sans toucher aux contrôleurs.
 /// </summary>
 public sealed class ApiKeyMiddleware(RequestDelegate next, IOptions<ApiSecurityOptions> options, ILogger<ApiKeyMiddleware> logger)
 {
     private const string HeaderName = "X-Api-Key";
+
+    /// <summary>Revendication posée sur l'utilisateur quand la clé autorise l'écriture (vérifiée par le hub SignalR).</summary>
+    public const string WriteClaim = "opcua:write";
+
+    /// <summary>Préfixes protégés : API REST et hubs SignalR.</summary>
+    private static readonly PathString[] ProtectedPrefixes = ["/api", "/hubs"];
 
     private readonly (ApiKeyEntry Entry, byte[] Bytes)[] _keys = options.Value.Keys
         .Where(k => !string.IsNullOrWhiteSpace(k.Key))
@@ -28,13 +37,17 @@ public sealed class ApiKeyMiddleware(RequestDelegate next, IOptions<ApiSecurityO
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (_keys.Length == 0 || !context.Request.Path.StartsWithSegments("/api"))
+        if (_keys.Length == 0 || !ProtectedPrefixes.Any(p => context.Request.Path.StartsWithSegments(p)))
         {
             await next(context);
             return;
         }
 
         var provided = context.Request.Headers[HeaderName].FirstOrDefault() ?? context.Request.Query["apiKey"].FirstOrDefault();
+        if (provided is null && context.Request.Path.StartsWithSegments("/hubs"))
+        {
+            provided = BearerToken(context.Request) ?? context.Request.Query["access_token"].FirstOrDefault();
+        }
         var entry = provided is null ? null : Find(Encoding.UTF8.GetBytes(provided));
         if (entry is null)
         {
@@ -50,10 +63,24 @@ public sealed class ApiKeyMiddleware(RequestDelegate next, IOptions<ApiSecurityO
         }
 
         context.Items["ApiClient"] = entry.Name;
+        // Identité du client : reprise par SignalR (Context.User) pour toute la durée de la connexion.
+        List<Claim> claims = [new(ClaimTypes.Name, entry.Name)];
+        if (entry.CanWrite)
+        {
+            claims.Add(new Claim(WriteClaim, "true"));
+        }
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey"));
+
         using (logger.BeginScope(new Dictionary<string, object> { ["ApiClient"] = entry.Name }))
         {
             await next(context);
         }
+    }
+
+    private static string? BearerToken(HttpRequest request)
+    {
+        var header = request.Headers.Authorization.FirstOrDefault();
+        return header is not null && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? header["Bearer ".Length..].Trim() : null;
     }
 
     private ApiKeyEntry? Find(byte[] provided)
