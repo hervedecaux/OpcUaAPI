@@ -141,6 +141,20 @@ sealed class DemoNodeManager : CustomNodeManager2
 
             AddPredefinedNode(SystemContext, folder);
 
+            // Structure de type Kepware : Canal > Équipement > Tags, plus des nœuds que l'exploration doit ignorer.
+            var channel = AddFolder("Channel1", "Channel1", externalReferences);
+            var device = AddChildFolder(channel, "Channel1.Device1", "Device1");
+            AddVariable(device, "Channel1.Device1.Tag1", "Tag1", DataTypeIds.UInt16, (ushort)12, writable: true);
+            AddVariable(device, "Channel1.Device1.Tag2", "Tag2", DataTypeIds.Boolean, true, writable: true);
+            AddVariable(device, "Channel1.Device1.ReadOnlyForUser", "ReadOnlyForUser", DataTypeIds.Float, 1.5f, writable: true, userWritable: false);
+            AddVariable(device, "Channel1.Device1.Date", "Date", DataTypeIds.DateTime, DateTime.UtcNow, writable: false);
+            var system = AddChildFolder(channel, "Channel1._System", "_System");
+            AddVariable(system, "Channel1._System._Enabled", "_Enabled", DataTypeIds.Boolean, true, writable: false);
+            var modbus = AddFolder("Generic_Modbus", "Generic_Modbus", externalReferences);
+            AddVariable(modbus, "Generic_Modbus.Tag", "Tag", DataTypeIds.Int32, 0, writable: false);
+            AddPredefinedNode(SystemContext, channel);
+            AddPredefinedNode(SystemContext, modbus);
+
             // Simulation : la température varie et le compteur s'incrémente chaque seconde.
             var random = new Random();
             _timer = new Timer(_ =>
@@ -158,11 +172,49 @@ sealed class DemoNodeManager : CustomNodeManager2
         }
     }
 
-    private BaseDataVariableState AddVariable(FolderState parent, string name, NodeId dataType, object value, bool writable, int valueRank = ValueRanks.Scalar)
+    private FolderState AddFolder(string id, string name, IDictionary<NodeId, IList<IReference>> externalReferences)
+    {
+        var folder = new FolderState(null)
+        {
+            NodeId = new NodeId(id, NamespaceIndex),
+            BrowseName = new QualifiedName(name, NamespaceIndex),
+            DisplayName = name,
+            TypeDefinitionId = ObjectTypeIds.FolderType,
+        };
+        folder.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
+        externalReferences[ObjectIds.ObjectsFolder].Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, folder.NodeId));
+        return folder;
+    }
+
+    private FolderState AddChildFolder(FolderState parent, string id, string name)
+    {
+        var folder = new FolderState(parent)
+        {
+            NodeId = new NodeId(id, NamespaceIndex),
+            BrowseName = new QualifiedName(name, NamespaceIndex),
+            DisplayName = name,
+            TypeDefinitionId = ObjectTypeIds.FolderType,
+            ReferenceTypeId = ReferenceTypeIds.Organizes,
+        };
+        parent.AddChild(folder);
+        return folder;
+    }
+
+    private BaseDataVariableState AddVariable(FolderState parent, string id, string name, NodeId dataType, object value, bool writable, bool userWritable = true)
+    {
+        var variable = AddVariable(parent, name, dataType, value, writable, nodeId: id);
+        if (!userWritable)
+        {
+            variable.UserAccessLevel = AccessLevels.CurrentRead;
+        }
+        return variable;
+    }
+
+    private BaseDataVariableState AddVariable(FolderState parent, string name, NodeId dataType, object value, bool writable, int valueRank = ValueRanks.Scalar, string? nodeId = null)
     {
         var variable = new BaseDataVariableState(parent)
         {
-            NodeId = new NodeId($"Demo.{name}", NamespaceIndex),
+            NodeId = new NodeId(nodeId ?? $"Demo.{name}", NamespaceIndex),
             BrowseName = new QualifiedName(name, NamespaceIndex),
             DisplayName = name,
             TypeDefinitionId = VariableTypeIds.BaseDataVariableType,

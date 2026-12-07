@@ -66,6 +66,7 @@ La publication Release écrit `ASPNETCORE_ENVIRONMENT=Production` dans le `web.c
 |---|---|---|
 | GET | `/api/server/status` | Connexion, sécurité, état et horloge du serveur, espaces de noms |
 | GET | `/api/nodes/browse?nodeId=i=85` | Enfants d'un nœud (Objects par défaut), avec type de données, droits d'accès et présence d'enfants |
+| GET | `/api/nodes/browse/variables?nodeId=...&maxDepth=12&maxNodes=3000&format=csv` | Exploration complète : liste plate des variables (NodeId, nom, chemin, type, type Excel, accès), mêmes règles que `opcua_browse.py` |
 | GET | `/api/nodes/browse/tree?nodeId=i=85&depth=3&maxNodes=2000` | Arborescence sur plusieurs niveaux (JSON imbriqué, propriété `children`) |
 | GET | `/api/nodes/details?nodeId=...` | Classe, nom, type, droits d'accès et valeur d'un nœud |
 | GET | `/api/nodes/value?nodeId=...` | Lecture d'une valeur |
@@ -246,6 +247,24 @@ le middleware peut être remplacé par une authentification JWT / Entra ID sans 
 - **Sans sécurité** (`OpcUa:UseSecurity = false`) : connexion en SecurityMode None, comme un client de test configuré
   sans sécurité. À réserver au réseau isolé, les échanges circulent en clair.
 - **Écriture** : le tag doit être en *Read/Write* dans Kepware, sinon l'API renvoie `BadNotWritable` / 403.
+
+## Exploration des variables (équivalent de opcua_browse.py)
+
+`GET /api/nodes/browse/variables` reprend le comportement du script Python d'exploration :
+
+- départ depuis `Objects` (ou `nodeId=ns=2;s=Channel1` pour limiter à une branche) ;
+- limites : profondeur 12 (`maxDepth`), 3000 variables (`maxNodes`) ; `truncated: true` si une limite est atteinte ;
+- seuls les Object et Variable sont parcourus ; NodeId numériques (`i=...`, nœuds standard du serveur) ignorés ;
+- nœuds dont le nom commence par `_` (ex. `_System`) ou contient « generic modbus » (casse ignorée, `_` = espace) ignorés avec leur sous-arborescence ;
+- accès `Lecture`, `Ecriture`, `Lecture/Ecriture` ou `Aucun` : lecture d'après AccessLevel, écriture restreinte par
+  UserAccessLevel (tags Kepware en *Client Access = Read Only*) ;
+- `excelType` : `Float`, `Int`, `Bool`, `String` ou vide (DateTime, etc.), comme `mapper_type_excel`.
+
+`format=csv` renvoie un fichier `Nodes_Disponibles.csv` (séparateur `;`, UTF-8 avec BOM) qui s'ouvre directement dans Excel.
+Les nœuds d'un même niveau sont parcourus en requêtes groupées : beaucoup plus rapide que le script sur un gros serveur.
+
+Le serveur de démo contient une branche `Channel1/Device1` de type Kepware, un dossier `_System` et un canal `Generic_Modbus`
+pour vérifier ces règles.
 
 ## Excel (Power Query)
 

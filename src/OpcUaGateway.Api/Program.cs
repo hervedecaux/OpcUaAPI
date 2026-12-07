@@ -15,6 +15,7 @@ builder.Services.AddSingleton<OpcUaTelemetry>();
 builder.Services.AddSingleton<OpcUaSessionManager>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<OpcUaSessionManager>());
 builder.Services.AddSingleton<OpcUaClientService>();
+builder.Services.AddSingleton<OpcUaExplorer>();
 builder.Services.AddSingleton<OpcUaSubscriptionService>();
 
 // Acquisition : enregistrement des échantillons dans InterSystems IRIS.

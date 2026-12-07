@@ -10,7 +10,7 @@ namespace OpcUaGateway.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/nodes")]
-public sealed class NodesController(OpcUaClientService opc) : ControllerBase
+public sealed class NodesController(OpcUaClientService opc, OpcUaExplorer explorer) : ControllerBase
 {
     /// <summary>Lit la valeur d'un nœud.</summary>
     [HttpGet("value")]
@@ -73,6 +73,36 @@ public sealed class NodesController(OpcUaClientService opc) : ControllerBase
         [FromQuery] int maxNodes = 2000,
         CancellationToken ct = default)
         => await opc.BrowseTreeAsync(nodeId, depth, maxNodes, ct);
+
+    /// <summary>
+    /// Exploration complète : liste plate de toutes les variables (NodeId, nom, chemin, type, type Excel, accès),
+    /// avec les mêmes règles que le script opcua_browse.py : profondeur 12, 3000 variables, nœuds "_..." et
+    /// "Generic Modbus" ignorés, NodeId numériques ignorés. format=csv pour un fichier directement ouvrable dans Excel.
+    /// </summary>
+    [HttpGet("browse/variables")]
+    public async Task<IActionResult> BrowseVariables(
+        [FromQuery] string? nodeId = null,
+        [FromQuery] int maxDepth = OpcUaExplorer.DefaultMaxDepth,
+        [FromQuery] int maxNodes = OpcUaExplorer.DefaultMaxVariables,
+        [FromQuery] string format = "json",
+        CancellationToken ct = default)
+    {
+        var result = await explorer.ExploreVariablesAsync(nodeId, maxDepth, maxNodes, ct);
+        if (!string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
+        {
+            return Ok(result);
+        }
+
+        static string Csv(string v) => "\"" + v.Replace("\"", "\"\"") + "\"";
+        var sb = new System.Text.StringBuilder("NodeId;Nom;Chemin;Type;TypeExcel;Acces\n");
+        foreach (var v in result.Variables)
+        {
+            sb.Append(string.Join(';', Csv(v.NodeId), Csv(v.Name), Csv(v.Path), v.DataType, v.ExcelType, v.Access)).Append('\n');
+        }
+        // BOM UTF-8 pour qu'Excel affiche correctement les accents.
+        return File(System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes(sb.ToString())).ToArray(),
+            "text/csv; charset=utf-8", "Nodes_Disponibles.csv");
+    }
 
     /// <summary>Attributs principaux d'un nœud (classe, nom, type, droits d'accès, valeur).</summary>
     [HttpGet("details")]

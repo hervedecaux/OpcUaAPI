@@ -11,6 +11,12 @@ GET {{base}}/api/nodes/browse
 ### Navigation : dossier Demo
 GET {{base}}/api/nodes/browse?nodeId={{demo}}Demo
 
+### Exploration des variables (liste plate, comme opcua_browse.py)
+GET {{base}}/api/nodes/browse/variables
+
+### Exploration d'une branche, export CSV pour Excel
+GET {{base}}/api/nodes/browse/variables?nodeId=ns=2;s=Channel1&format=csv
+
 ### Arborescence sur 3 niveaux depuis Objects
 GET {{base}}/api/nodes/browse/tree?depth=3&maxNodes=500
 

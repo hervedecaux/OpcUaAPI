@@ -72,3 +72,18 @@ public sealed record ServerStatusDto(
 
 /// <summary>Notification envoyée sur le flux temps réel (Server-Sent Events).</summary>
 public sealed record DataChangeDto(string NodeId, JsonElement? Value, string StatusCode, bool IsGood, DateTime? SourceTimestamp);
+
+/// <summary>Variable trouvée par l'exploration (équivalent d'une ligne de la feuille Nodes_Disponibles du script Python).</summary>
+public sealed record VariableInfoDto(
+    string NodeId,
+    string Name,
+    string Path,
+    string DataType,
+    string ExcelType,
+    string Access);
+
+public sealed record VariableExplorationDto(
+    string StartNodeId,
+    int VariableCount,
+    bool Truncated,
+    IReadOnlyList<VariableInfoDto> Variables);
