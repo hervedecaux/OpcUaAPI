@@ -95,45 +95,202 @@ public sealed class OpcUaClientService(OpcUaSessionManager sessions)
         var session = await sessions.GetSessionAsync(ct);
         var startNode = ParseNodeId(session, nodeId);
 
-        var toBrowse = new BrowseDescriptionCollection
+        var children = (await BrowseManyAsync(session, [startNode], includeAllReferences, 0, throwOnBad: true, ct))[0];
+        var dtos = await DescribeAsync(session, children, ct);
+        return new BrowseResultDto(nodeId, dtos);
+    }
+
+    /// <summary>
+    /// Parcourt l'arborescence sur plusieurs niveaux à partir d'un nœud (Objects, i=85, par défaut).
+    /// Les nœuds d'un même niveau sont parcourus en un seul appel au serveur.
+    /// </summary>
+    public async Task<BrowseTreeDto> BrowseTreeAsync(string nodeId, int depth, int maxNodes, CancellationToken ct)
+    {
+        var session = await sessions.GetSessionAsync(ct);
+        var startNode = ParseNodeId(session, nodeId);
+        depth = Math.Clamp(depth, 1, 10);
+        maxNodes = Math.Clamp(maxNodes, 1, 50_000);
+
+        var count = 0;
+        var truncated = false;
+
+        // Niveau 1
+        var rootRefs = (await BrowseManyAsync(session, [startNode], false, 0, throwOnBad: true, ct))[0];
+        var rootChildren = await DescribeAsync(session, Take(rootRefs), ct);
+
+        // Niveaux suivants : on développe les nœuds qui ont des enfants.
+        var current = rootChildren.ToList();
+        var builders = new Dictionary<ReferenceDto, List<ReferenceDto>>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+        for (var level = 2; level <= depth && !truncated; level++)
         {
-            new BrowseDescription
+            var parents = current.Where(c => c.HasChildren).ToList();
+            if (parents.Count == 0)
             {
-                NodeId = startNode,
+                break;
+            }
+
+            var parentIds = parents.Select(p => ParseNodeId(session, p.NodeId)).ToList();
+            var childRefs = await BrowseManyAsync(session, parentIds, false, 0, throwOnBad: false, ct);
+            var next = new List<ReferenceDto>();
+            for (var i = 0; i < parents.Count; i++)
+            {
+                var described = await DescribeAsync(session, Take(childRefs[i]), ct);
+                builders[parents[i]] = described.ToList();
+                next.AddRange(described);
+            }
+            current = next;
+        }
+
+        // Reconstruit l'arbre du bas vers le haut (les records sont immuables).
+        var rebuilt = new Dictionary<ReferenceDto, ReferenceDto>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+        ReferenceDto Build(ReferenceDto node)
+        {
+            if (rebuilt.TryGetValue(node, out var done))
+            {
+                return done;
+            }
+            var result = builders.TryGetValue(node, out var kids) ? node with { Children = kids.Select(Build).ToList() } : node;
+            rebuilt[node] = result;
+            return result;
+        }
+
+        return new BrowseTreeDto(nodeId, depth, count, truncated, rootChildren.Select(Build).ToList());
+
+        List<ReferenceDescription> Take(List<ReferenceDescription> refs)
+        {
+            var room = maxNodes - count;
+            if (refs.Count > room)
+            {
+                truncated = true;
+                refs = refs.Take(Math.Max(0, room)).ToList();
+            }
+            count += refs.Count;
+            return refs;
+        }
+    }
+
+    /// <summary>Browse de plusieurs nœuds (par paquets), avec gestion des points de continuation.</summary>
+    private static async Task<List<List<ReferenceDescription>>> BrowseManyAsync(
+        ISession session, IReadOnlyList<NodeId> nodes, bool includeAllReferences, uint maxReferencesPerNode, bool throwOnBad, CancellationToken ct)
+    {
+        const int chunkSize = 500; // Kepware et d'autres serveurs limitent le nombre de nœuds par requête.
+        var results = new List<List<ReferenceDescription>>(nodes.Count);
+
+        foreach (var chunk in nodes.Chunk(chunkSize))
+        {
+            var toBrowse = new BrowseDescriptionCollection(chunk.Select(n => new BrowseDescription
+            {
+                NodeId = n,
                 BrowseDirection = BrowseDirection.Forward,
                 ReferenceTypeId = includeAllReferences ? ReferenceTypeIds.References : ReferenceTypeIds.HierarchicalReferences,
                 IncludeSubtypes = true,
                 NodeClassMask = 0,
                 ResultMask = (uint)BrowseResultMask.All,
-            },
-        };
+            }));
 
-        var response = await session.BrowseAsync(null, null, 0, toBrowse, ct);
-        ClientBase.ValidateResponse(response.Results, toBrowse);
+            var response = await session.BrowseAsync(null, null, maxReferencesPerNode, toBrowse, ct);
+            ClientBase.ValidateResponse(response.Results, toBrowse);
 
-        var result = response.Results[0];
-        if (StatusCode.IsBad(result.StatusCode))
-        {
-            throw new ServiceResultException(result.StatusCode);
+            for (var i = 0; i < response.Results.Count; i++)
+            {
+                var result = response.Results[i];
+                if (StatusCode.IsBad(result.StatusCode))
+                {
+                    if (throwOnBad)
+                    {
+                        throw new ServiceResultException(result.StatusCode);
+                    }
+                    results.Add([]);
+                    continue;
+                }
+
+                var references = new List<ReferenceDescription>(result.References);
+                var continuationPoint = result.ContinuationPoint;
+                if (maxReferencesPerNode > 0 && continuationPoint is { Length: > 0 })
+                {
+                    // On ne voulait qu'un aperçu : libère le point de continuation.
+                    await session.BrowseNextAsync(null, true, new ByteStringCollection { continuationPoint }, ct);
+                    continuationPoint = null;
+                }
+                while (continuationPoint is { Length: > 0 })
+                {
+                    var next = await session.BrowseNextAsync(null, false, new ByteStringCollection { continuationPoint }, ct);
+                    var nextResult = next.Results[0];
+                    if (StatusCode.IsBad(nextResult.StatusCode))
+                    {
+                        break;
+                    }
+                    references.AddRange(nextResult.References);
+                    continuationPoint = nextResult.ContinuationPoint;
+                }
+                results.Add(references);
+            }
         }
 
-        var references = new List<ReferenceDescription>(result.References);
-        var continuationPoint = result.ContinuationPoint;
-        while (continuationPoint is { Length: > 0 })
+        return results;
+    }
+
+    /// <summary>
+    /// Complète les références : présence d'enfants (browse limité à 1 référence par nœud),
+    /// et pour les variables type de données, rang et droits d'accès (une lecture groupée).
+    /// </summary>
+    private async Task<IReadOnlyList<ReferenceDto>> DescribeAsync(ISession session, List<ReferenceDescription> references, CancellationToken ct)
+    {
+        if (references.Count == 0)
         {
-            var next = await session.BrowseNextAsync(null, false, new ByteStringCollection { continuationPoint }, ct);
-            var nextResult = next.Results[0];
-            if (StatusCode.IsBad(nextResult.StatusCode))
+            return [];
+        }
+
+        var nodeIds = references.Select(r => ExpandedNodeId.ToNodeId(r.NodeId, session.NamespaceUris)).ToList();
+
+        // Présence d'enfants (les nœuds d'un autre serveur, NodeId null, sont ignorés).
+        var browsable = nodeIds.Select((id, i) => (id, i)).Where(x => x.id is not null).ToList();
+        var hasChildren = new bool[references.Count];
+        var preview = await BrowseManyAsync(session, browsable.Select(x => x.id!).ToList(), false, 1, throwOnBad: false, ct);
+        for (var k = 0; k < browsable.Count; k++)
+        {
+            hasChildren[browsable[k].i] = preview[k].Count > 0;
+        }
+
+        // Attributs des variables.
+        var variables = browsable.Where(x => references[x.i].NodeClass == NodeClass.Variable).ToList();
+        var dataTypes = new string?[references.Count];
+        var valueRanks = new int?[references.Count];
+        var access = new string?[references.Count];
+        foreach (var chunk in variables.Chunk(300))
+        {
+            var toRead = new ReadValueIdCollection();
+            foreach (var (id, _) in chunk)
             {
-                break;
+                toRead.Add(new ReadValueId { NodeId = id, AttributeId = Attributes.DataType });
+                toRead.Add(new ReadValueId { NodeId = id, AttributeId = Attributes.ValueRank });
+                toRead.Add(new ReadValueId { NodeId = id, AttributeId = Attributes.UserAccessLevel });
             }
-            references.AddRange(nextResult.References);
-            continuationPoint = nextResult.ContinuationPoint;
+            var response = await session.ReadAsync(null, 0, TimestampsToReturn.Neither, toRead, ct);
+            ClientBase.ValidateResponse(response.Results, toRead);
+            for (var k = 0; k < chunk.Length; k++)
+            {
+                var i = chunk[k].i;
+                var r = response.Results;
+                if (StatusCode.IsGood(r[3 * k].StatusCode) && r[3 * k].Value is NodeId dt)
+                {
+                    dataTypes[i] = await TypeNameAsync(session, dt, ct);
+                }
+                if (StatusCode.IsGood(r[3 * k + 1].StatusCode) && r[3 * k + 1].Value is int rank)
+                {
+                    valueRanks[i] = rank;
+                }
+                if (StatusCode.IsGood(r[3 * k + 2].StatusCode) && r[3 * k + 2].Value is byte level)
+                {
+                    access[i] = FormatAccessLevel(level);
+                }
+            }
         }
 
         var dtos = new List<ReferenceDto>(references.Count);
-        foreach (var r in references)
+        for (var i = 0; i < references.Count; i++)
         {
+            var r = references[i];
             dtos.Add(new ReferenceDto(
                 FormatNodeId(r.NodeId),
                 r.BrowseName?.ToString() ?? string.Empty,
@@ -141,10 +298,13 @@ public sealed class OpcUaClientService(OpcUaSessionManager sessions)
                 r.NodeClass.ToString(),
                 r.TypeDefinition is null || r.TypeDefinition.IsNull ? null : FormatNodeId(r.TypeDefinition),
                 await TypeNameAsync(session, r.ReferenceTypeId, ct),
-                r.IsForward));
+                r.IsForward,
+                hasChildren[i],
+                dataTypes[i],
+                valueRanks[i],
+                access[i]));
         }
-
-        return new BrowseResultDto(nodeId, dtos);
+        return dtos;
     }
 
     public async Task<NodeDetailsDto> GetNodeDetailsAsync(string nodeId, CancellationToken ct)

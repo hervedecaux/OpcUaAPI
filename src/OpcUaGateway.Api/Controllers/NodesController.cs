@@ -61,6 +61,19 @@ public sealed class NodesController(OpcUaClientService opc) : ControllerBase
     public async Task<ActionResult<BrowseResultDto>> Browse([FromQuery] string nodeId = "i=85", [FromQuery] bool allReferences = false, CancellationToken ct = default)
         => await opc.BrowseAsync(nodeId, allReferences, ct);
 
+    /// <summary>
+    /// Parcourt l'arborescence sur plusieurs niveaux (arbre JSON imbriqué, propriété "children").
+    /// depth : nombre de niveaux (1 à 10, défaut 3) ; maxNodes : nombre maximal de nœuds renvoyés (défaut 2000).
+    /// Exemple Kepware : /api/nodes/browse/tree?nodeId=ns=2;s=Channel1&amp;depth=2
+    /// </summary>
+    [HttpGet("browse/tree")]
+    public async Task<ActionResult<BrowseTreeDto>> BrowseTree(
+        [FromQuery] string nodeId = "i=85",
+        [FromQuery] int depth = 3,
+        [FromQuery] int maxNodes = 2000,
+        CancellationToken ct = default)
+        => await opc.BrowseTreeAsync(nodeId, depth, maxNodes, ct);
+
     /// <summary>Attributs principaux d'un nœud (classe, nom, type, droits d'accès, valeur).</summary>
     [HttpGet("details")]
     public async Task<ActionResult<NodeDetailsDto>> Details([FromQuery] string nodeId, CancellationToken ct)

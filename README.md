@@ -65,7 +65,8 @@ La publication Release écrit `ASPNETCORE_ENVIRONMENT=Production` dans le `web.c
 | Méthode | Route | Rôle |
 |---|---|---|
 | GET | `/api/server/status` | Connexion, sécurité, état et horloge du serveur, espaces de noms |
-| GET | `/api/nodes/browse?nodeId=i=85` | Enfants d'un nœud (Objects par défaut) |
+| GET | `/api/nodes/browse?nodeId=i=85` | Enfants d'un nœud (Objects par défaut), avec type de données, droits d'accès et présence d'enfants |
+| GET | `/api/nodes/browse/tree?nodeId=i=85&depth=3&maxNodes=2000` | Arborescence sur plusieurs niveaux (JSON imbriqué, propriété `children`) |
 | GET | `/api/nodes/details?nodeId=...` | Classe, nom, type, droits d'accès et valeur d'un nœud |
 | GET | `/api/nodes/value?nodeId=...` | Lecture d'une valeur |
 | GET | `/api/nodes/values?nodeId=...&nodeId=...` | Lecture de plusieurs valeurs en GET (Excel / Power Query) |

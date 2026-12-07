@@ -20,6 +20,7 @@ public sealed record WriteValuesRequest(IReadOnlyList<WriteItem> Items);
 
 public sealed record WriteResultDto(string NodeId, string StatusCode, bool IsGood, string? Error = null);
 
+/// <summary>Nœud trouvé lors d'un browse.</summary>
 public sealed record ReferenceDto(
     string NodeId,
     string BrowseName,
@@ -27,9 +28,20 @@ public sealed record ReferenceDto(
     string NodeClass,
     string? TypeDefinition,
     string ReferenceType,
-    bool IsForward);
+    bool IsForward,
+    bool HasChildren,
+    string? DataType = null,
+    int? ValueRank = null,
+    string? AccessLevel = null)
+{
+    /// <summary>Enfants (browse en arbre uniquement ; null si le nœud n'a pas été développé).</summary>
+    public IReadOnlyList<ReferenceDto>? Children { get; init; }
+}
 
 public sealed record BrowseResultDto(string NodeId, IReadOnlyList<ReferenceDto> References);
+
+/// <summary>Résultat d'un browse en arbre.</summary>
+public sealed record BrowseTreeDto(string NodeId, int Depth, int NodeCount, bool Truncated, IReadOnlyList<ReferenceDto> Children);
 
 public sealed record NodeDetailsDto(
     string NodeId,
