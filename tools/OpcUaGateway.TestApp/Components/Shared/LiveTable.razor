@@ -1,0 +1,31 @@
+@* Dernière valeur reçue par nœud (SSE ou SignalR). *@
+<table class="grid">
+    <thead>
+        <tr><th>NodeId</th><th>Valeur</th><th>Statut</th><th>Horodatage source</th><th>Reçu à</th><th>Nb</th>
+            @if (OnRemove.HasDelegate) { <th></th> }
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var r in Values.Rows())
+        {
+            <tr>
+                <td><code>@r.NodeId</code></td>
+                <td class="value">@r.Value</td>
+                <td><span class="badge @(r.IsGood ? "good" : r.StatusCode == "Pending" ? "warn" : "bad")">@r.StatusCode</span></td>
+                <td>@r.SourceTimestamp?.ToLocalTime().ToString("HH:mm:ss.fff")</td>
+                <td>@r.ReceivedAt.ToString("HH:mm:ss.fff")</td>
+                <td>@r.Count</td>
+                @if (OnRemove.HasDelegate)
+                {
+                    <td><button class="small" @onclick="() => OnRemove.InvokeAsync(r.NodeId)">Désabonner</button></td>
+                }
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    [Parameter, EditorRequired] public LiveValues Values { get; set; } = default!;
+
+    [Parameter] public EventCallback<string> OnRemove { get; set; }
+}

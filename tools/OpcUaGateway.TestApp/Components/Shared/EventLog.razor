@@ -1,0 +1,11 @@
+@* Journal des événements (le plus récent en haut). *@
+<div class="log">
+    @foreach (var l in Values.LogLines())
+    {
+        <div class="log-@l.Kind"><span class="muted">@l.At.ToString("HH:mm:ss.fff")</span> [@l.Kind] @l.Text</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public LiveValues Values { get; set; } = default!;
+}

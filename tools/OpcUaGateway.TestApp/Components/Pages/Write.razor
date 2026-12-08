@@ -1,0 +1,97 @@
+@page "/ecriture"
+@inject GatewaySession Session
+@inject GatewayClient Api
+
+<PageTitle>Écriture</PageTitle>
+<h1>Écriture de valeurs</h1>
+
+<section class="card">
+    <p class="hint">
+        La valeur est saisie en JSON : <code>42</code>, <code>12.5</code>, <code>true</code>, <code>[1,2,3]</code>, <code>"texte"</code>.
+        Un texte qui n'est pas du JSON est envoyé comme chaîne. L'API convertit vers le type OPC UA du nœud.
+        Avec une clé lecture seule, la réponse attendue est 403.
+    </p>
+    <table class="grid">
+        <thead><tr><th>NodeId</th><th>Valeur (JSON)</th><th>Valeur actuelle</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var item in _items)
+            {
+                <tr>
+                    <td><input type="text" class="wide" @bind="item.NodeId" /></td>
+                    <td><input type="text" @bind="item.Value" /></td>
+                    <td class="value">@item.Current</td>
+                    <td><button class="small secondary" @onclick="() => _items.Remove(item)">Retirer</button></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <div class="row" style="margin-top:.75rem">
+        <button class="secondary" @onclick="() => _items.Add(new Item())">Ajouter une ligne</button>
+        <button class="secondary" @onclick="ReadCurrent">Lire les valeurs actuelles</button>
+        <button @onclick="WriteAll">POST /api/nodes/write</button>
+    </div>
+</section>
+
+@if (_writeResults.Count > 0)
+{
+    <table class="grid">
+        <thead><tr><th>NodeId</th><th>Statut</th><th>Erreur</th></tr></thead>
+        <tbody>
+            @foreach (var r in _writeResults)
+            {
+                <tr>
+                    <td><code>@r.Str("nodeId")</code></td>
+                    <td><span class="badge @(r.Bool("isGood") ? "good" : "bad")">@r.Str("statusCode")</span></td>
+                    <td>@r.Str("error")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<ApiResultView Result="_result" />
+
+@code {
+    private sealed class Item
+    {
+        public string NodeId { get; set; } = string.Empty;
+        public string Value { get; set; } = string.Empty;
+        public string? Current { get; set; }
+    }
+
+    private List<Item> _items = [];
+    private List<JsonElement> _writeResults = [];
+    private ApiResult? _result;
+
+    protected override void OnInitialized()
+    {
+        // Serveur de démo : Setpoint (Float) et Counter (Int32) sont modifiables, Temperature non.
+        _items = Session.Options.DefaultNodeIds.Where(n => !n.EndsWith("Temperature", StringComparison.Ordinal))
+            .Select(n => new Item { NodeId = n, Value = "42" }).ToList();
+        if (_items.Count == 0)
+        {
+            _items.Add(new Item());
+        }
+    }
+
+    private async Task ReadCurrent()
+    {
+        var nodes = _items.Where(i => !string.IsNullOrWhiteSpace(i.NodeId)).Select(i => i.NodeId.Trim()).ToArray();
+        _result = await Api.PostAsync("api/nodes/read", new { nodeIds = nodes });
+        foreach (var v in _result.Json.Items())
+        {
+            foreach (var item in _items.Where(i => i.NodeId.Trim() == v.Str("nodeId")))
+            {
+                item.Current = $"{Json.Compact(v.Prop("value"))} ({v.Str("dataType")}, {v.Str("statusCode")})";
+            }
+        }
+    }
+
+    private async Task WriteAll()
+    {
+        var items = _items.Where(i => !string.IsNullOrWhiteSpace(i.NodeId))
+            .Select(i => new { nodeId = i.NodeId.Trim(), value = Json.ParseValue(i.Value) }).ToArray();
+        _result = await Api.PostAsync("api/nodes/write", new { items });
+        _writeResults = _result.IsSuccess ? _result.Json.Items().ToList() : [];
+    }
+}

@@ -1,0 +1,302 @@
+@page "/signalr"
+@using Microsoft.AspNetCore.SignalR.Client
+@using Microsoft.AspNetCore.Http.Connections
+@using Microsoft.Extensions.Options
+@implements IAsyncDisposable
+@inject GatewaySession Session
+@inject GatewayClient Api
+@inject IOptions<GatewayOptions> Options
+
+<PageTitle>Temps réel SignalR</PageTitle>
+<h1>Temps réel : hub SignalR <code>/hubs/opcua</code></h1>
+
+<section class="card">
+    <h2>Connexion</h2>
+    <div class="row">
+        <label>Clé d'API transmise par
+            <select @bind="_keyTransport" disabled="@Connected">
+                <option value="@HubKeyTransport.Header">En-tête X-Api-Key</option>
+                <option value="@HubKeyTransport.Query">Paramètre ?apiKey=</option>
+                <option value="@HubKeyTransport.AccessToken">accessTokenFactory (Bearer / access_token)</option>
+                <option value="@HubKeyTransport.None">Ne pas envoyer (test du 401)</option>
+            </select>
+        </label>
+        <label>Transport
+            <select @bind="_transport" disabled="@Connected">
+                <option value="@HttpTransportType.None">Automatique</option>
+                <option value="@HttpTransportType.WebSockets">WebSockets</option>
+                <option value="@HttpTransportType.ServerSentEvents">Server-Sent Events</option>
+                <option value="@HttpTransportType.LongPolling">Long polling</option>
+            </select>
+        </label>
+        @if (!Connected)
+        {
+            <button @onclick="Connect">Se connecter</button>
+        }
+        else
+        {
+            <button class="danger" @onclick="Disconnect">Se déconnecter</button>
+        }
+    </div>
+    <div class="status-line">
+        <span>État : <span class="badge @StateClass">@(_hub?.State.ToString() ?? "Disconnected")</span></span>
+        @if (_hub?.ConnectionId is { } id) { <span class="muted">ConnectionId <code>@id</code></span> }
+        <span>Notifications : <b>@_live.Total</b></span>
+    </div>
+    <p class="hint">
+        Clé de l'onglet : <b>@Session.KeyLabel</b>. Reconnexion automatique activée : coupez puis relancez l'API pour la voir à l'œuvre
+        (il faut alors se réabonner, comme dans un vrai client). Ouvrez cette page dans un second onglet pour vérifier le partage
+        d'un même nœud entre deux clients (colonne Clients de l'état du hub).
+    </p>
+</section>
+
+<section class="card">
+    <h2>Abonnements</h2>
+    <label>NodeId (un par ligne)
+        <textarea rows="4" @bind="_nodeIds"></textarea>
+    </label>
+    <div class="row" style="margin-top:.75rem">
+        <button disabled="@(!Connected)" @onclick="Subscribe">Subscribe</button>
+        <button disabled="@(!Connected)" class="secondary" @onclick="Unsubscribe">Unsubscribe</button>
+        <button disabled="@(!Connected)" class="secondary" @onclick="UnsubscribeAll">UnsubscribeAll</button>
+        <button disabled="@(!Connected)" class="secondary" @onclick="GetSubscriptions">GetSubscriptions</button>
+        <button disabled="@(!Connected)" class="secondary" @onclick="Read">Read</button>
+    </div>
+    <div class="row">
+        <label>Équipement (NodeId)<input type="text" class="wide" @bind="_equipment" /></label>
+        <label>maxVariables<input type="number" @bind="_maxVariables" placeholder="défaut API" /></label>
+        <button disabled="@(!Connected)" @onclick="SubscribeEquipment">SubscribeEquipment</button>
+    </div>
+    <div class="row">
+        <label>Écriture : NodeId<input type="text" class="wide" @bind="_writeNode" /></label>
+        <label>Valeur (JSON)<input type="text" @bind="_writeValue" /></label>
+        <button disabled="@(!Connected)" @onclick="Write">Write</button>
+    </div>
+    <div class="row">
+        <button class="secondary" @onclick="HubStatus">État du hub (GET /api/subscriptions/hub)</button>
+        <button class="secondary" @onclick="_live.Clear">Vider</button>
+    </div>
+    @if (_lastResult is not null)
+    {
+        <details open>
+            <summary>Dernier retour du hub : @_lastMethod</summary>
+            <pre>@_lastResult</pre>
+        </details>
+    }
+</section>
+
+@if (_hubStatus?.Json is { } hs && _hubStatus.IsSuccess)
+{
+    <section class="card">
+        <h2>État du hub</h2>
+        <p>Abonnement OPC UA créé : <b>@(hs.Bool("subscriptionCreated") ? "oui" : "non")</b> · connexions : <b>@hs.Str("connections")</b> · nœuds : <b>@hs.Str("nodeCount")</b></p>
+        <table class="grid">
+            <thead><tr><th>NodeId</th><th>Clients</th><th>Statut</th><th>Dernier horodatage</th></tr></thead>
+            <tbody>
+                @foreach (var n in hs.Prop("nodes").Items())
+                {
+                    <tr><td><code>@n.Str("nodeId")</code></td><td>@n.Str("clients")</td><td>@n.Str("status")</td><td>@n.Str("lastSourceTimestamp")</td></tr>
+                }
+            </tbody>
+        </table>
+    </section>
+}
+<ApiResultView Result="_hubStatus" ShowBody="false" />
+
+<LiveTable Values="_live" OnRemove="UnsubscribeOne" />
+<EventLog Values="_live" />
+
+@code {
+    private readonly LiveValues _live = new();
+    private HubConnection? _hub;
+    private HubKeyTransport _keyTransport = HubKeyTransport.Header;
+    private HttpTransportType _transport = HttpTransportType.None;
+
+    private string _nodeIds = string.Empty;
+    private string _equipment = string.Empty;
+    private int? _maxVariables;
+    private string _writeNode = string.Empty;
+    private string _writeValue = "42";
+
+    private string? _lastMethod;
+    private string? _lastResult;
+    private ApiResult? _hubStatus;
+    private PeriodicTimer? _refresh;
+
+    private bool Connected => _hub is { State: not HubConnectionState.Disconnected };
+
+    private string StateClass => _hub?.State switch
+    {
+        HubConnectionState.Connected => "good",
+        HubConnectionState.Connecting or HubConnectionState.Reconnecting => "warn",
+        _ => "bad",
+    };
+
+    protected override void OnInitialized()
+    {
+        _nodeIds = Session.DefaultNodeIdsText;
+        _equipment = Session.Options.DefaultEquipmentNodeId;
+        _writeNode = Session.Options.DefaultNodeIds.FirstOrDefault(n => !n.EndsWith("Temperature", StringComparison.Ordinal)) ?? string.Empty;
+        _ = RefreshLoop();
+    }
+
+    private async Task RefreshLoop()
+    {
+        _refresh = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        while (await _refresh.WaitForNextTickAsync())
+        {
+            if (_live.Dirty)
+            {
+                _live.Dirty = false;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
+
+    private async Task Connect()
+    {
+        var key = Session.ApiKey;
+        var url = Session.Url("hubs/opcua");
+        if (_keyTransport == HubKeyTransport.Query && Session.HasKey)
+        {
+            url += "?apiKey=" + Uri.EscapeDataString(key);
+        }
+
+        _hub = new HubConnectionBuilder()
+            .WithUrl(url, o =>
+            {
+                if (_transport != HttpTransportType.None)
+                {
+                    o.Transports = _transport;
+                }
+                if (Session.HasKey && _keyTransport == HubKeyTransport.Header)
+                {
+                    o.Headers.Add("X-Api-Key", key);
+                }
+                if (Session.HasKey && _keyTransport == HubKeyTransport.AccessToken)
+                {
+                    o.AccessTokenProvider = () => Task.FromResult<string?>(key);
+                }
+                if (Options.Value.AcceptAnyServerCertificate)
+                {
+                    o.HttpMessageHandlerFactory = _ => new HttpClientHandler
+                    {
+                        ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator,
+                    };
+                    o.WebSocketConfiguration = ws => ws.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+                }
+            })
+            .WithAutomaticReconnect()
+            .Build();
+
+        _hub.On<DataChange>("DataChange", change => _live.Apply(change));
+        _hub.Reconnecting += ex => { _live.Log("state", "Reconnexion… " + ex?.Message); return Task.CompletedTask; };
+        _hub.Reconnected += id =>
+        {
+            _live.Log("state", $"Reconnecté (ConnectionId {id}). Les abonnements de l'ancienne connexion sont perdus : se réabonner.");
+            return Task.CompletedTask;
+        };
+        _hub.Closed += ex => { _live.Log(ex is null ? "state" : "error", "Connexion fermée " + ex?.Message); return Task.CompletedTask; };
+
+        _live.Log("state", $"Connexion à {System.Text.RegularExpressions.Regex.Replace(url, "apiKey=[^&]*", "apiKey=***")} (clé : {_keyTransport}, transport : {_transport})");
+        try
+        {
+            await _hub.StartAsync();
+            _live.Log("state", $"Connecté, transport négocié, ConnectionId {_hub.ConnectionId}");
+        }
+        catch (Exception ex)
+        {
+            _live.Log("error", "Échec de connexion : " + ex.Message);
+            await _hub.DisposeAsync();
+            _hub = null;
+        }
+    }
+
+    private async Task Disconnect()
+    {
+        if (_hub is not null)
+        {
+            await _hub.DisposeAsync();
+            _hub = null;
+        }
+    }
+
+    /// <summary>Appelle une méthode du hub, affiche et journalise le retour (ou l'erreur HubException).</summary>
+    private async Task<T?> Invoke<T>(string method, params object?[] args)
+    {
+        _lastMethod = method;
+        _live.Log("call", $"{method}({string.Join(", ", args.Select(a => JsonSerializer.Serialize(a, Json.Web)))})");
+        try
+        {
+            var result = await _hub!.InvokeCoreAsync<T>(method, args);
+            _lastResult = Json.Pretty(result);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _lastResult = "Erreur : " + ex.Message;
+            _live.Log("error", $"{method} : {ex.Message}");
+            return default;
+        }
+    }
+
+    private async Task Subscribe()
+    {
+        var results = await Invoke<List<SubscribeResult>>("Subscribe", (object)Json.Lines(_nodeIds));
+        ApplySubscribeResults(results);
+    }
+
+    private async Task SubscribeEquipment()
+    {
+        var result = await Invoke<EquipmentResult>("SubscribeEquipment", _equipment.Trim(), _maxVariables);
+        ApplySubscribeResults(result?.Results);
+    }
+
+    private void ApplySubscribeResults(List<SubscribeResult>? results)
+    {
+        foreach (var r in results ?? [])
+        {
+            if (r.LastValue is not null)
+            {
+                _live.Apply(r.LastValue, log: false);
+            }
+            else if (r.Ok)
+            {
+                _live.Ensure(r.NodeId, r.Status);
+            }
+        }
+    }
+
+    private async Task Unsubscribe() => _live.Remove(await Invoke<List<string>>("Unsubscribe", (object)Json.Lines(_nodeIds)) ?? []);
+
+    private async Task UnsubscribeOne(string nodeId)
+    {
+        if (Connected)
+        {
+            _live.Remove(await Invoke<List<string>>("Unsubscribe", (object)new[] { nodeId }) ?? []);
+        }
+    }
+
+    private async Task UnsubscribeAll() => _live.Remove(await Invoke<List<string>>("UnsubscribeAll") ?? []);
+
+    private Task GetSubscriptions() => Invoke<List<string>>("GetSubscriptions");
+
+    private Task Read() => Invoke<JsonElement>("Read", (object)Json.Lines(_nodeIds));
+
+    private Task Write() => Invoke<JsonElement>("Write", (object)new[] { new { nodeId = _writeNode.Trim(), value = Json.ParseValue(_writeValue) } });
+
+    private async Task HubStatus() => _hubStatus = await Api.GetAsync("api/subscriptions/hub");
+
+    private sealed record SubscribeResult(string NodeId, bool Ok, string Status, DataChange? LastValue, string? Error);
+
+    private sealed record EquipmentResult(string NodeId, bool Truncated, JsonElement Variables, List<SubscribeResult> Results);
+
+    public async ValueTask DisposeAsync()
+    {
+        _refresh?.Dispose();
+        if (_hub is not null)
+        {
+            await _hub.DisposeAsync();
+        }
+    }
+}

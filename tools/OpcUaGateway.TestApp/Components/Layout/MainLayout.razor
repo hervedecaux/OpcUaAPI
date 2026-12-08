@@ -1,0 +1,45 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject GatewaySession Session
+
+<div class="page">
+    <nav class="sidebar">
+        <div class="brand">Passerelle OPC UA<br /><small>application de test</small></div>
+        <NavLink href="" Match="NavLinkMatch.All">Connexion &amp; serveur</NavLink>
+        <NavLink href="lecture">Lecture</NavLink>
+        <NavLink href="ecriture">Écriture</NavLink>
+        <NavLink href="navigation">Navigation (browse)</NavLink>
+        <NavLink href="methodes">Méthodes</NavLink>
+        <NavLink href="sse">Temps réel SSE</NavLink>
+        <NavLink href="signalr">Temps réel SignalR</NavLink>
+        <NavLink href="acquisition">Acquisition IRIS</NavLink>
+    </nav>
+    <main>
+        <div class="topbar">
+            <span>API : <code>@Session.BaseUrl</code></span>
+            <span>Clé : <b>@Session.KeyLabel</b> (@TransportLabel)</span>
+        </div>
+        <article>@Body</article>
+    </main>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Une erreur inattendue s'est produite.
+    <a href="." class="reload">Recharger</a>
+    <span class="dismiss">🗙</span>
+</div>
+
+@code {
+    private string TransportLabel => Session.KeyTransport switch
+    {
+        KeyTransport.Header => "en-tête X-Api-Key",
+        KeyTransport.Query => "paramètre ?apiKey=",
+        _ => "non envoyée",
+    };
+
+    protected override void OnInitialized() => Session.Changed += Refresh;
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Session.Changed -= Refresh;
+}

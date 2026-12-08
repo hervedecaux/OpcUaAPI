@@ -1,0 +1,77 @@
+@page "/lecture"
+@inject GatewaySession Session
+@inject GatewayClient Api
+
+<PageTitle>Lecture</PageTitle>
+<h1>Lecture de valeurs</h1>
+
+<section class="card">
+    <label>NodeId (un par ligne)
+        <textarea rows="4" @bind="_nodeIds"></textarea>
+    </label>
+    <div class="row" style="margin-top:.75rem">
+        <button @onclick="ReadOne">GET /api/nodes/value (1er nœud)</button>
+        <button @onclick="ReadGet">GET /api/nodes/values</button>
+        <button @onclick="ReadPost">POST /api/nodes/read</button>
+        <button class="secondary" @onclick="Details">GET /api/nodes/details (1er nœud)</button>
+    </div>
+    <p class="hint">Les trois lectures renvoient le même format ; la version GET multiple sert à Excel / Power Query.</p>
+</section>
+
+@if (_values.Count > 0)
+{
+    <table class="grid">
+        <thead><tr><th>NodeId</th><th>Valeur</th><th>Type</th><th>Statut</th><th>Horodatage source</th><th>Horodatage serveur</th></tr></thead>
+        <tbody>
+            @foreach (var v in _values)
+            {
+                <tr>
+                    <td><code>@v.Str("nodeId")</code></td>
+                    <td class="value">@Json.Compact(v.Prop("value"))</td>
+                    <td>@v.Str("dataType")</td>
+                    <td><span class="badge @(v.Bool("isGood") ? "good" : "bad")">@v.Str("statusCode")</span></td>
+                    <td>@v.Str("sourceTimestamp")</td>
+                    <td>@v.Str("serverTimestamp")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<ApiResultView Result="_result" ShowBody="_values.Count == 0" />
+
+@code {
+    private string _nodeIds = string.Empty;
+    private ApiResult? _result;
+    private List<JsonElement> _values = [];
+
+    protected override void OnInitialized() => _nodeIds = Session.DefaultNodeIdsText;
+
+    private string[] Nodes => Json.Lines(_nodeIds);
+
+    private async Task ReadOne()
+    {
+        var first = Nodes.FirstOrDefault() ?? string.Empty;
+        Show(await Api.GetAsync("api/nodes/value" + GatewayClient.Query(("nodeId", first))));
+    }
+
+    private async Task ReadGet()
+        => Show(await Api.GetAsync("api/nodes/values" + GatewayClient.Query(GatewayClient.Repeat("nodeId", Nodes).ToArray())));
+
+    private async Task ReadPost()
+        => Show(await Api.PostAsync("api/nodes/read", new { nodeIds = Nodes }));
+
+    private async Task Details()
+    {
+        _values = [];
+        _result = await Api.GetAsync("api/nodes/details" + GatewayClient.Query(("nodeId", Nodes.FirstOrDefault())));
+    }
+
+    private void Show(ApiResult result)
+    {
+        _result = result;
+        _values = result.IsSuccess && result.Json is { } json
+            ? json.ValueKind == JsonValueKind.Array ? json.EnumerateArray().ToList() : [json]
+            : [];
+    }
+}
