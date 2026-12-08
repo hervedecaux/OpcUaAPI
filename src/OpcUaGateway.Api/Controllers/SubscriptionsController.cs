@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using OpcUaGateway.Api.Opc;
+using OpcUaGateway.Api.Realtime;
 
 namespace OpcUaGateway.Api.Controllers;
 
@@ -9,6 +10,11 @@ namespace OpcUaGateway.Api.Controllers;
 [Route("api/subscriptions")]
 public sealed class SubscriptionsController(OpcUaSubscriptionService subscriptions) : ControllerBase
 {
+    /// <summary>État de l'abonnement partagé du hub SignalR /hubs/opcua : nœuds suivis et nombre de clients par nœud.</summary>
+    [HttpGet("hub")]
+    public Task<RealtimeStatusDto> HubStatus([FromServices] SharedSubscriptionManager shared, CancellationToken ct)
+        => shared.GetStatusAsync(ct);
+
     /// <summary>
     /// Ouvre un flux SSE : un événement "datachange" est émis à chaque changement de valeur.
     /// Exemple : GET /api/subscriptions/stream?nodeId=ns=2;s=Temp&amp;nodeId=ns=2;s=Pression&amp;publishingIntervalMs=500

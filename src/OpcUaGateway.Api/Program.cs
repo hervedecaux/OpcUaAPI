@@ -1,7 +1,9 @@
+using Microsoft.AspNetCore.SignalR;
 using System.Text.Json.Serialization;
 using OpcUaGateway.Api.Acquisition;
 using OpcUaGateway.Api.Opc;
 using OpcUaGateway.Api.Options;
+using OpcUaGateway.Api.Realtime;
 using OpcUaGateway.Api.Security;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -24,6 +26,13 @@ builder.Services.AddSingleton<ISampleStore, IrisSampleStore>();
 builder.Services.AddSingleton<AcquisitionService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AcquisitionService>());
 
+// Temps réel SignalR : un abonnement OPC UA partagé entre tous les clients du hub.
+builder.Services.Configure<RealtimeOptions>(builder.Configuration.GetSection(RealtimeOptions.SectionName));
+builder.Services.AddSingleton<SharedSubscriptionManager>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<SharedSubscriptionManager>());
+builder.Services.AddSignalR(o => o.AddFilter<OpcUaHubFilter>())
+    .AddJsonProtocol(o => o.PayloadSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull);
+
 // API
 builder.Services.AddControllers().AddJsonOptions(o => o.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull);
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull);
@@ -32,7 +41,8 @@ builder.Services.AddExceptionHandler<OpcUaExceptionHandler>();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks().AddCheck<OpcUaHealthCheck>("opcua");
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
-    p.WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? []).AllowAnyHeader().AllowAnyMethod()));
+    // AllowCredentials : requis par le client SignalR JavaScript en cross-origin (withCredentials par défaut).
+    p.WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? []).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
 var app = builder.Build();
 
@@ -50,6 +60,7 @@ if (app.Environment.IsDevelopment())
 app.UseCors();
 app.UseMiddleware<ApiKeyMiddleware>();
 app.MapControllers();
+app.MapHub<OpcUaHub>("/hubs/opcua");
 app.MapHealthChecks("/health");
 
 app.Run();
