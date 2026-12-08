@@ -24,6 +24,23 @@ public sealed class IrisSampleStore(IOptions<AcquisitionOptions> options) : ISam
 
     private string S => _options.Schema;
 
+    public string Target
+    {
+        get
+        {
+            try
+            {
+                var b = new DbConnectionStringBuilder { ConnectionString = _options.ConnectionString };
+                string Get(string key) => b.TryGetValue(key, out var v) ? v?.ToString() ?? "?" : "?";
+                return $"{Get("Server")}:{Get("Port")} / {Get("Namespace")} (utilisateur {Get("User ID")})";
+            }
+            catch (ArgumentException)
+            {
+                return "chaîne de connexion illisible";
+            }
+        }
+    }
+
     private async Task<DbConnection> OpenAsync(CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(_options.ConnectionString))

@@ -5,6 +5,9 @@ namespace OpcUaGateway.Api.Acquisition;
 /// </summary>
 public interface ISampleStore
 {
+    /// <summary>Cible de connexion lisible pour les journaux (sans mot de passe), ex. "10.0.1.50:1972 / USER (utilisateur api)".</summary>
+    string Target { get; }
+
     /// <summary>Crée les tables et index s'ils n'existent pas.</summary>
     Task EnsureSchemaAsync(CancellationToken ct);
 

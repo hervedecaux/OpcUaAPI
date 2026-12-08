@@ -214,6 +214,7 @@ public sealed class AcquisitionService : BackgroundService
 
     private async Task InitializeStoreAsync(CancellationToken ct)
     {
+        _logger.LogInformation("Acquisition : connexion à IRIS {Target}.", _store.Target);
         var delay = TimeSpan.FromSeconds(2);
         while (!ct.IsCancellationRequested)
         {
@@ -231,8 +232,8 @@ public sealed class AcquisitionService : BackgroundService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _lastError = $"Base de données : {ex.Message}";
-                _logger.LogError("Acquisition : base indisponible ({Message}), nouvel essai dans {Delay}.", ex.Message, delay);
+                _lastError = $"Base de données {_store.Target} : {ex.Message}";
+                _logger.LogError("Acquisition : base {Target} indisponible ({Message}), nouvel essai dans {Delay}.", _store.Target, ex.Message, delay);
                 await Task.Delay(delay, ct);
                 delay = TimeSpan.FromSeconds(Math.Min(60, delay.TotalSeconds * 2));
             }
