@@ -1,0 +1,82 @@
+@page "/methodes"
+@inject GatewaySession Session
+@inject GatewayClient Api
+
+<PageTitle>Méthodes</PageTitle>
+<h1>Appel de méthode OPC UA</h1>
+
+<section class="card">
+    <div class="row">
+        <label>Objet (objectId)<input type="text" class="wide" @bind="_objectId" /></label>
+        <label>Méthode (methodId)<input type="text" class="wide" @bind="_methodId" /></label>
+    </div>
+    <label>Arguments d'entrée (tableau JSON, typés par l'API d'après la définition de la méthode)
+        <textarea rows="2" @bind="_args"></textarea>
+    </label>
+    <div class="row" style="margin-top:.75rem">
+        <button @onclick="Call">POST /api/nodes/call</button>
+        <button class="secondary" @onclick="Inspect">Voir les arguments attendus (browse de la méthode)</button>
+    </div>
+    @if (_error is not null) { <div class="error">@_error</div> }
+    <p class="hint">Exemple du serveur de démo : <code>ns=2;s=Demo</code> / <code>ns=2;s=Demo.Add</code> / <code>[2, 3]</code> renvoie 5. Requiert une clé lecture/écriture.</p>
+</section>
+
+@if (_result?.IsSuccess == true && _result.Json is { } r && r.Prop("outputArguments") is not null)
+{
+    <section class="card">
+        <h2>Résultat : <span class="badge @(r.Bool("isGood") ? "good" : "bad")">@r.Str("statusCode")</span></h2>
+        @{ var i = 0; }
+        @foreach (var o in r.Prop("outputArguments").Items())
+        {
+            <div>Sortie @(i++) : <code>@Json.Compact(o)</code></div>
+        }
+    </section>
+}
+
+<ApiResultView Result="_result" />
+
+@code {
+    private string _objectId = string.Empty;
+    private string _methodId = string.Empty;
+    private string _args = string.Empty;
+    private string? _error;
+    private ApiResult? _result;
+
+    protected override void OnInitialized()
+    {
+        _objectId = Session.Options.DefaultMethodObjectId;
+        _methodId = Session.Options.DefaultMethodId;
+        _args = Session.Options.DefaultMethodArguments;
+    }
+
+    private async Task Call()
+    {
+        _error = null;
+        List<JsonElement> args;
+        try
+        {
+            args = Json.ParseArray(_args);
+        }
+        catch (JsonException ex)
+        {
+            _error = "Arguments invalides : " + ex.Message;
+            return;
+        }
+        _result = await Api.PostAsync("api/nodes/call", new { objectId = _objectId.Trim(), methodId = _methodId.Trim(), inputArguments = args });
+    }
+
+    /// <summary>Browse de la méthode puis lecture de ses propriétés InputArguments / OutputArguments.</summary>
+    private async Task Inspect()
+    {
+        _error = null;
+        var browse = await Api.GetAsync("api/nodes/browse" + GatewayClient.Query(("nodeId", _methodId.Trim())));
+        var props = browse.Json?.Prop("references").Items()
+            .Where(r => r.Str("browseName").EndsWith("Arguments", StringComparison.Ordinal))
+            .Select(r => r.Str("nodeId")).ToArray() ?? [];
+        _result = props.Length == 0 ? browse : await Api.PostAsync("api/nodes/read", new { nodeIds = props });
+        if (props.Length == 0 && browse.IsSuccess)
+        {
+            _error = "Aucune propriété InputArguments / OutputArguments trouvée sous ce nœud.";
+        }
+    }
+}

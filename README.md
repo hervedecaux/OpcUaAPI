@@ -13,7 +13,45 @@ dotnet run --project tools/OpcUaDemoServer
 
 # 2. API (http://localhost:5145, Swagger UI sur /swagger)
 dotnet run --project src/OpcUaGateway.Api --launch-profile http
+
+# 3. (facultatif) Application de test Blazor (http://localhost:5137)
+dotnet run --project tools/OpcUaGateway.TestApp --launch-profile http
 ```
+
+## Application de test (`tools/OpcUaGateway.TestApp`)
+
+Petite application Blazor Server (.NET 10) qui exerce toutes les fonctions de l'API, une page par domaine :
+
+| Page | Routes testées |
+|------|----------------|
+| Connexion & serveur | `GET /health`, `GET /api/server/status` ; choix de l'URL, de la clé et de son transport (en-tête `X-Api-Key`, `?apiKey=`, aucune clé pour vérifier le 401) |
+| Lecture | `GET /api/nodes/value`, `GET /api/nodes/values`, `POST /api/nodes/read`, `GET /api/nodes/details` |
+| Écriture | `POST /api/nodes/write` (valeurs saisies en JSON ; 403 attendu avec une clé lecture seule) |
+| Navigation | `GET /api/nodes/browse` (avec fil d'Ariane), `browse/tree`, `browse/variables` (JSON et CSV) |
+| Méthodes | `POST /api/nodes/call`, affichage des InputArguments / OutputArguments de la méthode |
+| Temps réel SSE | `GET /api/subscriptions/stream`, au choix par le client .NET (HttpClient) ou par le navigateur (`EventSource` + `?apiKey=`) |
+| Temps réel SignalR | hub `/hubs/opcua` : `Subscribe`, `SubscribeEquipment`, `Unsubscribe`, `UnsubscribeAll`, `GetSubscriptions`, `Read`, `Write`, messages `DataChange`, reconnexion automatique ; clé par en-tête, `?apiKey=` ou `accessTokenFactory` ; transport au choix ; `GET /api/subscriptions/hub` |
+| Acquisition IRIS | `GET status`, `GET/PUT/DELETE nodes`, `PUT nodes/batch`, `GET samples` (JSON et CSV) |
+
+Chaque appel affiche la requête, le statut HTTP, la durée et la réponse JSON. Les paramètres (URL, clé) valent pour un onglet :
+deux onglets permettent de comparer une clé lecture seule et une clé lecture/écriture, ou de vérifier qu'un nœud SignalR
+est partagé entre deux clients (colonne *Clients* de l'état du hub).
+
+Configuration (`tools/OpcUaGateway.TestApp/appsettings.json`, section `Gateway`) : `BaseUrl` de l'API, NodeId proposés par
+défaut (serveur de démo `ns=2;s=Demo.*` ; à remplacer par des tags Kepware), et clés proposées dans la liste déroulante,
+à placer dans les secrets utilisateur plutôt que dans le fichier versionné :
+
+```bash
+cd tools/OpcUaGateway.TestApp
+dotnet user-secrets set "Gateway:ApiKeys:0:Name" "lecture/écriture"
+dotnet user-secrets set "Gateway:ApiKeys:0:Key"  "<clé>"
+dotnet user-secrets set "Gateway:ApiKeys:1:Name" "lecture seule"
+dotnet user-secrets set "Gateway:ApiKeys:1:Key"  "<autre clé>"
+```
+
+Le mode SSE « navigateur » ouvre le flux depuis la page web : ajouter l'origine de l'application de test aux origines
+autorisées de l'API (`Cors:AllowedOrigins`, ex. `http://localhost:5137`). Les autres pages appellent l'API depuis le serveur
+Blazor et n'ont pas besoin de CORS.
 
 ### Développer contre le Kepware de production
 
@@ -430,6 +468,7 @@ src/OpcUaGateway.Api
 ├── Security/ApiKeyMiddleware.cs
 └── Options/OpcUaOptions.cs
 tools/OpcUaDemoServer       serveur OPC UA de test (variables simulées + méthode Add)
+tools/OpcUaGateway.TestApp  application Blazor de test de l'API (REST, SSE, SignalR)
 ```
 
 Une seule session OPC UA est partagée par toutes les requêtes HTTP (le SDK est thread-safe) :

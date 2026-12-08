@@ -1,0 +1,181 @@
+@page "/navigation"
+@inject GatewaySession Session
+@inject GatewayClient Api
+
+<PageTitle>Navigation</PageTitle>
+<h1>Navigation dans l'espace d'adressage</h1>
+
+<section class="card">
+    <h2>Browse (un niveau)</h2>
+    <div class="row">
+        <label>NodeId<input type="text" class="wide" @bind="_nodeId" /></label>
+        <label class="inline"><input type="checkbox" @bind="_allReferences" /> toutes les références (allReferences)</label>
+        <button @onclick="() => Browse(_nodeId, true)">GET /api/nodes/browse</button>
+        <button class="secondary" @onclick="() => Details(_nodeId)">GET /api/nodes/details</button>
+    </div>
+    <div class="crumbs">
+        @for (var i = 0; i < _path.Count; i++)
+        {
+            var index = i;
+            if (i > 0) { <span class="muted">›</span> }
+            <a @onclick="() => Back(index)">@_path[i].Name</a>
+        }
+    </div>
+    @if (_references.Count > 0)
+    {
+        <table class="grid">
+            <thead><tr><th>Nom</th><th>NodeId</th><th>Classe</th><th>Type</th><th>Accès</th><th>Référence</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var r in _references)
+                {
+                    var id = r.Str("nodeId");
+                    <tr>
+                        <td>@r.Str("displayName")</td>
+                        <td><code>@r.Str("nodeId")</code></td>
+                        <td>@r.Str("nodeClass")</td>
+                        <td>@r.Str("dataType")</td>
+                        <td>@r.Str("accessLevel")</td>
+                        <td>@r.Str("referenceType")@(r.Bool("isForward") ? "" : " (inverse)")</td>
+                        <td>
+                            @if (r.Bool("hasChildren"))
+                            {
+                                <button class="small" @onclick="() => Open(r)">Ouvrir</button>
+                            }
+                            <button class="small secondary" @onclick="() => Details(id)">Détails</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+<section class="card">
+    <h2>Browse en arbre et exploration des variables</h2>
+    <div class="row">
+        <label>NodeId de départ<input type="text" class="wide" @bind="_treeNodeId" /></label>
+        <label>depth (1-10)<input type="number" @bind="_depth" /></label>
+        <label>maxNodes<input type="number" @bind="_maxNodes" /></label>
+        <button @onclick="Tree">GET /api/nodes/browse/tree</button>
+    </div>
+    <div class="row">
+        <label>maxDepth (variables)<input type="number" @bind="_varDepth" /></label>
+        <label>maxNodes (variables)<input type="number" @bind="_varMax" /></label>
+        <button @onclick="() => Variables(false)">GET /api/nodes/browse/variables</button>
+        <button class="secondary" @onclick="() => Variables(true)">… format=csv</button>
+        @if (_csvHref is not null)
+        {
+            <a class="link" href="@_csvHref" download="Nodes_Disponibles.csv">Télécharger le CSV</a>
+        }
+    </div>
+    <p class="hint">Laisser le NodeId vide pour l'exploration des variables : l'API part alors de son nœud par défaut.</p>
+
+    @if (_tree is { } t)
+    {
+        <p>@t.Str("nodeCount") nœud(s)@(t.Bool("truncated") ? " — résultat tronqué (maxNodes atteint)" : "")</p>
+        <div class="tree">@RenderNodes(t.Prop("children").Items())</div>
+    }
+    @if (_variables is { } v)
+    {
+        <p>@v.Str("variableCount") variable(s)@(v.Bool("truncated") ? " — résultat tronqué" : "")</p>
+        <table class="grid">
+            <thead><tr><th>NodeId</th><th>Nom</th><th>Chemin</th><th>Type</th><th>Type Excel</th><th>Accès</th></tr></thead>
+            <tbody>
+                @foreach (var x in v.Prop("variables").Items())
+                {
+                    <tr>
+                        <td><code>@x.Str("nodeId")</code></td><td>@x.Str("name")</td><td>@x.Str("path")</td>
+                        <td>@x.Str("dataType")</td><td>@x.Str("excelType")</td><td>@x.Str("access")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+<ApiResultView Result="_result" ShowBody="false" />
+
+@code {
+    private sealed record Crumb(string NodeId, string Name);
+
+    private string _nodeId = "i=85";
+    private bool _allReferences;
+    private List<Crumb> _path = [new("i=85", "Objects")];
+    private List<JsonElement> _references = [];
+
+    private string _treeNodeId = string.Empty;
+    private int _depth = 3;
+    private int _maxNodes = 2000;
+    private int _varDepth = 12;
+    private int _varMax = 3000;
+    private JsonElement? _tree;
+    private JsonElement? _variables;
+    private string? _csvHref;
+
+    private ApiResult? _result;
+
+    protected override void OnInitialized() => _treeNodeId = Session.Options.DefaultEquipmentNodeId;
+
+    private async Task Browse(string nodeId, bool resetPath)
+    {
+        nodeId = nodeId.Trim();
+        if (resetPath)
+        {
+            _path = [new(nodeId, nodeId)];
+        }
+        _nodeId = nodeId;
+        _result = await Api.GetAsync("api/nodes/browse" + GatewayClient.Query(("nodeId", nodeId), ("allReferences", _allReferences ? "true" : null)));
+        _references = _result.Json?.Prop("references").Items().ToList() ?? [];
+    }
+
+    private async Task Open(JsonElement reference)
+    {
+        _path.Add(new(reference.Str("nodeId"), reference.Str("displayName")));
+        await Browse(reference.Str("nodeId"), false);
+    }
+
+    private async Task Back(int index)
+    {
+        _path = _path.Take(index + 1).ToList();
+        await Browse(_path[index].NodeId, false);
+    }
+
+    private async Task Details(string nodeId)
+        => _result = await Api.GetAsync("api/nodes/details" + GatewayClient.Query(("nodeId", nodeId.Trim())));
+
+    private async Task Tree()
+    {
+        _variables = null;
+        _result = await Api.GetAsync("api/nodes/browse/tree" + GatewayClient.Query(("nodeId", _treeNodeId.Trim()), ("depth", _depth), ("maxNodes", _maxNodes)));
+        _tree = _result.IsSuccess ? _result.Json : null;
+    }
+
+    private async Task Variables(bool csv)
+    {
+        _tree = null;
+        _csvHref = null;
+        _result = await Api.GetAsync("api/nodes/browse/variables" + GatewayClient.Query(
+            ("nodeId", _treeNodeId.Trim()), ("maxDepth", _varDepth), ("maxNodes", _varMax), ("format", csv ? "csv" : null)));
+        _variables = !csv && _result.IsSuccess ? _result.Json : null;
+        if (csv && _result.IsSuccess && _result.Body is not null)
+        {
+            _csvHref = "data:text/csv;charset=utf-8;base64," + Convert.ToBase64String(
+                [.. System.Text.Encoding.UTF8.GetPreamble(), .. System.Text.Encoding.UTF8.GetBytes(_result.Body)]);
+        }
+    }
+
+    private RenderFragment RenderNodes(IEnumerable<JsonElement> nodes) =>
+        @<ul>
+            @foreach (var n in nodes)
+            {
+                <li>
+                    <b>@n.Str("displayName")</b> <code class="muted">@n.Str("nodeId")</code>
+                    <span class="muted">@n.Str("nodeClass") @n.Str("dataType")</span>
+                    @if (n.Prop("children") is { ValueKind: JsonValueKind.Array })
+                    {
+                        @RenderNodes(n.Prop("children").Items())
+                    }
+                </li>
+            }
+        </ul>;
+}

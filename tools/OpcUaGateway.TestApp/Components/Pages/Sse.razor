@@ -1,0 +1,237 @@
+@page "/sse"
+@implements IAsyncDisposable
+@inject GatewaySession Session
+@inject GatewayClient Api
+@inject IJSRuntime JS
+
+<PageTitle>Temps réel SSE</PageTitle>
+<h1>Temps réel : Server-Sent Events</h1>
+
+<section class="card">
+    <label>NodeId (un par ligne)
+        <textarea rows="4" @bind="_nodeIds" disabled="@Running"></textarea>
+    </label>
+    <div class="row" style="margin-top:.75rem">
+        <label>publishingIntervalMs<input type="number" @bind="_publishing" disabled="@Running" placeholder="défaut API" /></label>
+        <label>samplingIntervalMs<input type="number" @bind="_sampling" disabled="@Running" placeholder="défaut API" /></label>
+        <label>Client
+            <select @bind="_mode" disabled="@Running">
+                <option value="@SseMode.Server">.NET (HttpClient, côté serveur Blazor)</option>
+                <option value="@SseMode.Browser">Navigateur (EventSource + ?apiKey=)</option>
+            </select>
+        </label>
+        @if (_mode == SseMode.Server)
+        {
+            <label class="inline"><input type="checkbox" @bind="_autoReconnect" /> reconnexion automatique</label>
+        }
+    </div>
+    <div class="row">
+        @if (!Running)
+        {
+            <button @onclick="Start">Ouvrir le flux</button>
+        }
+        else
+        {
+            <button class="danger" @onclick="Stop">Fermer le flux</button>
+        }
+        <button class="secondary" @onclick="_live.Clear">Vider</button>
+    </div>
+    <div class="status-line">
+        <span>État : <b>@_state</b></span>
+        <span>Notifications : <b>@_live.Total</b></span>
+        @if (_url is not null) { <span class="muted">GET <code>@MaskKey(_url)</code></span> }
+    </div>
+    <p class="hint">
+        Mode .NET : la clé suit le réglage de la page Connexion (en-tête ou ?apiKey=).
+        Mode navigateur : la clé passe toujours en ?apiKey= et l'origine de cette application doit être déclarée dans
+        <code>Cors:AllowedOrigins</code> de l'API. L'abonnement OPC UA est supprimé côté API à la fermeture du flux.
+    </p>
+</section>
+
+<LiveTable Values="_live" />
+<EventLog Values="_live" />
+
+@code {
+    private enum SseMode { Server, Browser }
+
+    private readonly LiveValues _live = new();
+    private string _nodeIds = string.Empty;
+    private int? _publishing;
+    private int? _sampling;
+    private SseMode _mode = SseMode.Server;
+    private bool _autoReconnect = true;
+    private string _state = "fermé";
+    private string? _url;
+
+    private CancellationTokenSource? _cts;
+    private IJSObjectReference? _module;
+    private DotNetObjectReference<Sse>? _self;
+    private int? _browserId;
+    private PeriodicTimer? _refresh;
+
+    private bool Running => _cts is not null || _browserId is not null;
+
+    protected override void OnInitialized()
+    {
+        _nodeIds = Session.DefaultNodeIdsText;
+        _ = RefreshLoop();
+    }
+
+    /// <summary>Rafraîchit l'affichage au plus 4 fois par seconde quand des notifications arrivent.</summary>
+    private async Task RefreshLoop()
+    {
+        _refresh = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        while (await _refresh.WaitForNextTickAsync())
+        {
+            if (_live.Dirty)
+            {
+                _live.Dirty = false;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
+
+    private string RelativeUrl() => "api/subscriptions/stream" + GatewayClient.Query(
+        [.. GatewayClient.Repeat("nodeId", Json.Lines(_nodeIds)), ("publishingIntervalMs", _publishing), ("samplingIntervalMs", _sampling)]);
+
+    private async Task Start()
+    {
+        if (_mode == SseMode.Browser)
+        {
+            _url = Api.BuildUrl(RelativeUrl(), forceQueryKey: true);
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/sse.js");
+            _self ??= DotNetObjectReference.Create(this);
+            _browserId = await _module.InvokeAsync<int>("start", _self, _url);
+            SetState("connexion…");
+            return;
+        }
+
+        _url = Api.BuildUrl(RelativeUrl());
+        _cts = new CancellationTokenSource();
+        _ = RunServerStream(RelativeUrl(), _cts.Token);
+    }
+
+    private async Task RunServerStream(string relativeUrl, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            SetState("connexion…");
+            try
+            {
+                var first = true;
+                await foreach (var e in Api.StreamAsync(relativeUrl, ct))
+                {
+                    if (first)
+                    {
+                        SetState("ouvert");
+                        first = false;
+                    }
+                    Handle(e.Event, e.Data);
+                }
+                SetState("fermé par l'API");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.BadRequest)
+            {
+                // Refus définitif : inutile de réessayer.
+                _live.Log("error", ex.Message);
+                SetState("refusé");
+                break;
+            }
+            catch (Exception ex)
+            {
+                _live.Log("error", ex.Message);
+                SetState("erreur");
+            }
+
+            if (!_autoReconnect || ct.IsCancellationRequested)
+            {
+                break;
+            }
+            _live.Log("state", "Nouvelle tentative dans 3 s");
+            try { await Task.Delay(3000, ct); } catch (OperationCanceledException) { break; }
+        }
+
+        if (!ct.IsCancellationRequested)
+        {
+            _cts = null;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void Handle(string eventName, string data)
+    {
+        if (eventName != "datachange")
+        {
+            _live.Log("state", $"événement {eventName} : {data}");
+            return;
+        }
+        try
+        {
+            var change = JsonSerializer.Deserialize<DataChange>(data, Json.Web);
+            if (change is not null)
+            {
+                _live.Apply(change);
+            }
+        }
+        catch (JsonException ex)
+        {
+            _live.Log("error", $"JSON invalide ({ex.Message}) : {data}");
+        }
+    }
+
+    [JSInvokable]
+    public void OnBrowserData(string data) => Handle("datachange", data);
+
+    [JSInvokable]
+    public void OnBrowserState(string state) => SetState(state);
+
+    private void SetState(string state)
+    {
+        _state = state;
+        _live.Log("state", "Flux " + state);
+    }
+
+    private async Task Stop()
+    {
+        if (_cts is not null)
+        {
+            await _cts.CancelAsync();
+            _cts.Dispose();
+            _cts = null;
+        }
+        if (_browserId is { } id && _module is not null)
+        {
+            await _module.InvokeVoidAsync("stop", id);
+            _browserId = null;
+        }
+        SetState("fermé");
+    }
+
+    private static string MaskKey(string url) => System.Text.RegularExpressions.Regex.Replace(url, "apiKey=[^&]*", "apiKey=***");
+
+    public async ValueTask DisposeAsync()
+    {
+        _refresh?.Dispose();
+        _cts?.Cancel();
+        if (_module is not null)
+        {
+            try
+            {
+                if (_browserId is { } id)
+                {
+                    await _module.InvokeVoidAsync("stop", id);
+                }
+                await _module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // Onglet fermé : le navigateur a déjà fermé le flux.
+            }
+        }
+        _self?.Dispose();
+    }
+}

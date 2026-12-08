@@ -1,0 +1,226 @@
+@page "/acquisition"
+@inject GatewaySession Session
+@inject GatewayClient Api
+
+<PageTitle>Acquisition IRIS</PageTitle>
+<h1>Acquisition vers InterSystems IRIS</h1>
+
+<section class="card">
+    <h2>État et nœuds suivis</h2>
+    <div class="row">
+        <button @onclick="Status">GET /api/acquisition/status</button>
+        <button class="secondary" @onclick="Nodes">GET /api/acquisition/nodes</button>
+    </div>
+    @if (_status is { } s)
+    {
+        <p>
+            Activé : <b>@(s.Bool("enabled") ? "oui" : "non")</b> · abonnement : <b>@(s.Bool("subscriptionActive") ? "actif" : "inactif")</b> ·
+            nœuds : <b>@s.Str("monitoredNodes")</b> (rejetés : @s.Str("rejectedNodes")) · reçus : <b>@s.Str("samplesReceived")</b> ·
+            écrits : <b>@s.Str("samplesWritten")</b> · perdus : <b>@s.Str("samplesDropped")</b> · en tampon : <b>@s.Str("bufferedSamples")</b> ·
+            dernière écriture : @s.Str("lastWriteUtc")
+        </p>
+        @if (!string.IsNullOrEmpty(s.Str("lastError"))) { <div class="error">Dernière erreur : @s.Str("lastError")</div> }
+    }
+    @if (_nodes.Count > 0)
+    {
+        <table class="grid">
+            <thead><tr><th>Clé</th><th>NodeId</th><th>Nom</th><th>Échantillonnage (ms)</th><th>Deadband</th><th>Actif</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var n in _nodes)
+                {
+                    var id = n.Str("nodeId");
+                    <tr>
+                        <td>@n.Str("nodeKey")</td><td><code>@id</code></td><td>@n.Str("displayName")</td>
+                        <td>@n.Str("samplingIntervalMs")</td><td>@n.Str("deadbandType") @n.Str("deadbandValue")</td><td>@n.Str("enabled")</td>
+                        <td>
+                            <button class="small secondary" @onclick="() => Edit(n)">Modifier</button>
+                            <button class="small secondary" @onclick="() => { _samplesNode = id; }">Échantillons</button>
+                            <button class="small danger" @onclick="() => Delete(id)">Supprimer</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+<section class="card">
+    <h2>Ajouter / modifier un nœud (PUT /api/acquisition/nodes)</h2>
+    <div class="row">
+        <label>NodeId<input type="text" class="wide" @bind="_form.NodeId" /></label>
+        <label>Nom affiché<input type="text" @bind="_form.DisplayName" /></label>
+    </div>
+    <div class="row">
+        <label>samplingIntervalMs<input type="number" @bind="_form.SamplingIntervalMs" /></label>
+        <label>deadbandType
+            <select @bind="_form.DeadbandType">
+                <option>None</option><option>Absolute</option><option>Percent</option>
+            </select>
+        </label>
+        <label>deadbandValue<input type="number" step="any" @bind="_form.DeadbandValue" /></label>
+        <label class="inline"><input type="checkbox" @bind="_form.Enabled" /> actif</label>
+        <button @onclick="Upsert">PUT</button>
+    </div>
+    <label>Lot (PUT /api/acquisition/nodes/batch, tableau JSON)
+        <textarea rows="5" @bind="_batch"></textarea>
+    </label>
+    <div class="row" style="margin-top:.75rem"><button class="secondary" @onclick="Batch">PUT batch</button></div>
+    @if (_error is not null) { <div class="error">@_error</div> }
+    <p class="hint">Ces routes modifient la configuration : clé lecture/écriture requise (403 sinon).</p>
+</section>
+
+<section class="card">
+    <h2>Export des échantillons (GET /api/acquisition/samples)</h2>
+    <div class="row">
+        <label>NodeId<input type="text" class="wide" @bind="_samplesNode" /></label>
+        <label>Depuis (heure locale)<input type="datetime-local" @bind="_from" /></label>
+        <label>Jusqu'à<input type="datetime-local" @bind="_to" /></label>
+        <label>limit<input type="number" @bind="_limit" /></label>
+        <button @onclick="() => Samples(false)">JSON</button>
+        <button class="secondary" @onclick="() => Samples(true)">CSV</button>
+        @if (_csvHref is not null) { <a class="link" href="@_csvHref" download="samples.csv">Télécharger le CSV</a> }
+    </div>
+    @if (_samples.Count > 0)
+    {
+        <p>@_samples.Count échantillon(s)</p>
+        <table class="grid">
+            <thead><tr><th>Source</th><th>Serveur</th><th>Valeur num.</th><th>Texte</th><th>Statut</th></tr></thead>
+            <tbody>
+                @foreach (var x in _samples.Take(500))
+                {
+                    <tr><td>@x.Str("sourceTime")</td><td>@x.Str("serverTime")</td><td>@x.Str("numValue")</td><td>@x.Str("textValue")</td>
+                        <td><span class="badge @(x.Bool("isGood") ? "good" : "bad")">@x.Str("statusCode")</span></td></tr>
+                }
+            </tbody>
+        </table>
+        @if (_samples.Count > 500) { <p class="hint">Seuls les 500 premiers sont affichés.</p> }
+    }
+</section>
+
+<ApiResultView Result="_result" ShowBody="false" />
+
+@code {
+    private sealed class NodeForm
+    {
+        public string NodeId { get; set; } = string.Empty;
+        public string? DisplayName { get; set; }
+        public int SamplingIntervalMs { get; set; } = 1000;
+        public string DeadbandType { get; set; } = "None";
+        public double DeadbandValue { get; set; }
+        public bool Enabled { get; set; } = true;
+    }
+
+    private NodeForm _form = new();
+    private string _batch = string.Empty;
+    private string? _error;
+    private JsonElement? _status;
+    private List<JsonElement> _nodes = [];
+    private string _samplesNode = string.Empty;
+    private DateTime _from = DateTime.Now.AddHours(-1);
+    private DateTime _to = DateTime.Now;
+    private int _limit = 10_000;
+    private List<JsonElement> _samples = [];
+    private string? _csvHref;
+    private ApiResult? _result;
+
+    protected override void OnInitialized()
+    {
+        var first = Session.Options.DefaultNodeIds.FirstOrDefault() ?? string.Empty;
+        _form.NodeId = _samplesNode = first;
+        _batch = Json.Pretty(Session.Options.DefaultNodeIds.Select(n => new { nodeId = n, samplingIntervalMs = 1000, deadbandType = "None", deadbandValue = 0 }));
+    }
+
+    private async Task Status()
+    {
+        _result = await Api.GetAsync("api/acquisition/status");
+        _status = _result.IsSuccess ? _result.Json : null;
+    }
+
+    private async Task Nodes()
+    {
+        _result = await Api.GetAsync("api/acquisition/nodes");
+        _nodes = _result.IsSuccess ? _result.Json.Items().ToList() : [];
+    }
+
+    private void Edit(JsonElement n)
+    {
+        _form = new NodeForm
+        {
+            NodeId = n.Str("nodeId"),
+            DisplayName = n.Str("displayName"),
+            SamplingIntervalMs = int.TryParse(n.Str("samplingIntervalMs"), out var si) ? si : 1000,
+            DeadbandType = string.IsNullOrEmpty(n.Str("deadbandType")) ? "None" : n.Str("deadbandType"),
+            DeadbandValue = double.TryParse(n.Str("deadbandValue"), System.Globalization.CultureInfo.InvariantCulture, out var dv) ? dv : 0,
+            Enabled = n.Bool("enabled"),
+        };
+    }
+
+    private async Task Upsert()
+    {
+        _error = null;
+        _result = await Api.PutAsync("api/acquisition/nodes", new
+        {
+            nodeId = _form.NodeId.Trim(),
+            displayName = string.IsNullOrWhiteSpace(_form.DisplayName) ? null : _form.DisplayName,
+            samplingIntervalMs = _form.SamplingIntervalMs,
+            deadbandType = _form.DeadbandType,
+            deadbandValue = _form.DeadbandValue,
+            enabled = _form.Enabled,
+        });
+        if (_result.IsSuccess) { await RefreshNodes(); }
+    }
+
+    private async Task Batch()
+    {
+        _error = null;
+        List<JsonElement> items;
+        try
+        {
+            items = Json.ParseArray(_batch);
+        }
+        catch (JsonException ex)
+        {
+            _error = "JSON invalide : " + ex.Message;
+            return;
+        }
+        _result = await Api.PutAsync("api/acquisition/nodes/batch", items);
+        if (_result.IsSuccess) { await RefreshNodes(); }
+    }
+
+    private async Task Delete(string nodeId)
+    {
+        _result = await Api.DeleteAsync("api/acquisition/nodes" + GatewayClient.Query(("nodeId", nodeId)));
+        if (_result.IsSuccess) { await RefreshNodes(); }
+    }
+
+    /// <summary>Recharge la liste sans masquer le résultat de l'opération précédente.</summary>
+    private async Task RefreshNodes()
+    {
+        var list = await Api.GetAsync("api/acquisition/nodes");
+        _nodes = list.IsSuccess ? list.Json.Items().ToList() : _nodes;
+    }
+
+    private async Task Samples(bool csv)
+    {
+        _csvHref = null;
+        _samples = [];
+        _result = await Api.GetAsync("api/acquisition/samples" + GatewayClient.Query(
+            ("nodeId", _samplesNode.Trim()),
+            ("from", _from.ToUniversalTime().ToString("O")),
+            ("to", _to.ToUniversalTime().ToString("O")),
+            ("limit", _limit),
+            ("format", csv ? "csv" : null)));
+        if (!_result.IsSuccess || _result.Body is null)
+        {
+            return;
+        }
+        if (csv)
+        {
+            _csvHref = "data:text/csv;charset=utf-8;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(_result.Body));
+        }
+        else
+        {
+            _samples = _result.Json.Items().ToList();
+        }
+    }
+}

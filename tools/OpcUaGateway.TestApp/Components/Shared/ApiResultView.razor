@@ -1,0 +1,39 @@
+@* Affiche un appel REST : méthode, URL, statut HTTP, durée, corps de requête et de réponse. *@
+@if (Result is not null)
+{
+    <div class="result @(Result.IsSuccess ? "ok" : "ko")">
+        <div class="result-head">
+            <span class="badge @(Result.IsSuccess ? "good" : "bad")">@(Result.StatusCode?.ToString() ?? "ERREUR")</span>
+            <b>@Result.Method</b> <code class="url">@MaskedUrl</code>
+            <span class="muted">@Result.ElapsedMs ms@(Result.ContentType is null ? "" : " · " + Result.ContentType)</span>
+        </div>
+        @if (Result.Error is not null)
+        {
+            <div class="error">@Result.Error</div>
+        }
+        @if (Result.RequestBody is not null)
+        {
+            <details>
+                <summary>Corps de la requête</summary>
+                <pre>@Result.RequestBody</pre>
+            </details>
+        }
+        @if (!string.IsNullOrEmpty(Result.Body))
+        {
+            <details open="@ShowBody">
+                <summary>Réponse (@Result.Body.Length car.)</summary>
+                <pre>@Json.Pretty(Result.Body)</pre>
+            </details>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public ApiResult? Result { get; set; }
+
+    /// <summary>Déplie la réponse brute (sinon repliée, quand la page l'affiche déjà en tableau).</summary>
+    [Parameter] public bool ShowBody { get; set; } = true;
+
+    /// <summary>La clé passée en ?apiKey= n'est pas affichée en clair.</summary>
+    private string MaskedUrl => System.Text.RegularExpressions.Regex.Replace(Result!.Url, "(apiKey|access_token)=[^&]*", "$1=***");
+}

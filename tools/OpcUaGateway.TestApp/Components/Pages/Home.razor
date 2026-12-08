@@ -1,0 +1,83 @@
+@page "/"
+@inject GatewaySession Session
+@inject GatewayClient Api
+
+<PageTitle>Connexion &amp; serveur</PageTitle>
+<h1>Connexion &amp; serveur</h1>
+
+<section class="card">
+    <h2>Paramètres de l'API</h2>
+    <div class="row">
+        <label>URL de base de la passerelle
+            <input type="text" class="wide" @bind="Session.BaseUrl" @bind:after="Session.NotifyChanged" />
+        </label>
+    </div>
+    <div class="row">
+        @if (Session.Options.ApiKeys.Count > 0)
+        {
+            <label>Clé configurée
+                <select @bind="Session.ApiKey" @bind:after="Session.NotifyChanged">
+                    <option value="">(aucune clé)</option>
+                    @foreach (var k in Session.Options.ApiKeys)
+                    {
+                        <option value="@k.Key">@k.Name</option>
+                    }
+                </select>
+            </label>
+        }
+        <label>Clé d'API
+            <input type="password" @bind="Session.ApiKey" @bind:after="Session.NotifyChanged" placeholder="vide si l'API n'a pas de clé" />
+        </label>
+        <label>Transmission de la clé (REST)
+            <select @bind="Session.KeyTransport" @bind:after="Session.NotifyChanged">
+                <option value="@KeyTransport.Header">En-tête X-Api-Key</option>
+                <option value="@KeyTransport.Query">Paramètre ?apiKey=</option>
+                <option value="@KeyTransport.None">Ne pas envoyer (test du 401)</option>
+            </select>
+        </label>
+    </div>
+    <p class="hint">
+        Ces paramètres valent pour cet onglet : ouvrez deux onglets pour comparer une clé lecture seule (écriture refusée en 403)
+        et une clé lecture/écriture. Les clés proposées dans la liste viennent de <code>Gateway:ApiKeys</code>
+        (à mettre dans les secrets utilisateur, pas dans appsettings.json).
+    </p>
+    <div class="row">
+        <button @onclick="Health">Santé (GET /health)</button>
+        <button @onclick="Status">État du serveur OPC UA (GET /api/server/status)</button>
+        <a class="link" href="@Session.Url("swagger")" target="_blank">Ouvrir Swagger de l'API</a>
+    </div>
+</section>
+
+@if (_status?.Json is { } s && _status.IsSuccess)
+{
+    <section class="card">
+        <h2>Serveur OPC UA</h2>
+        <table class="grid">
+            <tr><th>Endpoint</th><td><code>@s.Str("endpointUrl")</code></td></tr>
+            <tr><th>Connecté</th><td><span class="badge @(s.Bool("connected") ? "good" : "bad")">@(s.Bool("connected") ? "oui" : "non")</span>
+                @if (s.Bool("reconnecting")) { <span class="badge warn">reconnexion en cours</span> }</td></tr>
+            <tr><th>Sécurité</th><td>@s.Str("securityMode") / @s.Str("securityPolicy")</td></tr>
+            <tr><th>État</th><td>@s.Str("serverState")</td></tr>
+            <tr><th>Heure serveur</th><td>@s.Str("serverCurrentTime")</td></tr>
+            <tr><th>Produit</th><td>@s.Str("productName") @s.Str("softwareVersion")</td></tr>
+            <tr><th>Espaces de noms</th><td>
+                @{ var i = 0; }
+                @foreach (var ns in s.Prop("namespaceUris").Items())
+                {
+                    <div><code>ns=@(i++)</code> @ns.GetString()</div>
+                }
+            </td></tr>
+        </table>
+    </section>
+}
+
+<ApiResultView Result="_last" />
+
+@code {
+    private ApiResult? _last;
+    private ApiResult? _status;
+
+    private async Task Health() => _last = await Api.GetAsync("health");
+
+    private async Task Status() => _last = _status = await Api.GetAsync("api/server/status");
+}
