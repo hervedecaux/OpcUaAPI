@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Contrats partagés entre l'API et ses consommateurs : DTO, noms du hub SignalR, format des événements SSE.
+       Aucune dépendance hors BCL : référençable tel quel ou packagé en NuGet (dotnet pack). -->
+  <PropertyGroup>
+    <!-- net8.0 : utilisable par toute application .NET 8 ou plus récente. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>OpcUaGateway.Contracts</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+
+    <!-- Métadonnées NuGet -->
+    <PackageId>OpcUaGateway.Contracts</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>OpcUaGateway</Authors>
+    <Description>Contrats de l'API OPC UA Gateway : DTO REST, contrat du hub SignalR /hubs/opcua et format du flux SSE.</Description>
+    <PackageTags>opcua;signalr;sse;contracts</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

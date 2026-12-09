@@ -1,6 +1,14 @@
 <Solution>
+  <Folder Name="/samples/">
+    <Project Path="samples/OpcUaGateway.ClientSample/OpcUaGateway.ClientSample.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/OpcUaGateway.Api/OpcUaGateway.Api.csproj" />
+    <Project Path="src/OpcUaGateway.Client/OpcUaGateway.Client.csproj">
+      <!-- Le client est généré depuis la spec produite au build de l'API. -->
+      <BuildDependency Project="src/OpcUaGateway.Api/OpcUaGateway.Api.csproj" />
+    </Project>
+    <Project Path="src/OpcUaGateway.Contracts/OpcUaGateway.Contracts.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/OpcUaDemoServer/OpcUaDemoServer.csproj" />

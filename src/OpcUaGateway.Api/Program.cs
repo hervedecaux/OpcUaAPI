@@ -1,12 +1,18 @@
+using System.Reflection;
 using Microsoft.AspNetCore.SignalR;
 using System.Text.Json.Serialization;
 using OpcUaGateway.Api.Acquisition;
+using OpcUaGateway.Api.OpenApi;
 using OpcUaGateway.Api.Opc;
 using OpcUaGateway.Api.Options;
 using OpcUaGateway.Api.Realtime;
 using OpcUaGateway.Api.Security;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Génération de la spec OpenAPI au build (outil GetDocument) : l'application est construite mais pas exécutée ;
+// on n'enregistre pas les services de fond pour ne pas se connecter à OPC UA ni à IRIS pendant la compilation.
+var generatingOpenApi = Assembly.GetEntryAssembly()?.GetName().Name == "GetDocument.Insider";
 
 // Configuration
 builder.Services.Configure<OpcUaOptions>(builder.Configuration.GetSection(OpcUaOptions.SectionName));
@@ -15,7 +21,10 @@ builder.Services.Configure<ApiSecurityOptions>(builder.Configuration.GetSection(
 // OPC UA : une session partagée (singleton), ouverte au démarrage, reconnexion automatique.
 builder.Services.AddSingleton<OpcUaTelemetry>();
 builder.Services.AddSingleton<OpcUaSessionManager>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<OpcUaSessionManager>());
+if (!generatingOpenApi)
+{
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<OpcUaSessionManager>());
+}
 builder.Services.AddSingleton<OpcUaClientService>();
 builder.Services.AddSingleton<OpcUaExplorer>();
 builder.Services.AddSingleton<OpcUaSubscriptionService>();
@@ -24,21 +33,37 @@ builder.Services.AddSingleton<OpcUaSubscriptionService>();
 builder.Services.Configure<AcquisitionOptions>(builder.Configuration.GetSection(AcquisitionOptions.SectionName));
 builder.Services.AddSingleton<ISampleStore, IrisSampleStore>();
 builder.Services.AddSingleton<AcquisitionService>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<AcquisitionService>());
+if (!generatingOpenApi)
+{
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<AcquisitionService>());
+}
 
 // Temps réel SignalR : un abonnement OPC UA partagé entre tous les clients du hub.
 builder.Services.Configure<RealtimeOptions>(builder.Configuration.GetSection(RealtimeOptions.SectionName));
 builder.Services.AddSingleton<SharedSubscriptionManager>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<SharedSubscriptionManager>());
+if (!generatingOpenApi)
+{
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<SharedSubscriptionManager>());
+}
 builder.Services.AddSignalR(o => o.AddFilter<OpcUaHubFilter>())
     .AddJsonProtocol(o => o.PayloadSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull);
 
 // API
-builder.Services.AddControllers().AddJsonOptions(o => o.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull);
-builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull);
+builder.Services.AddControllers(o =>
+    {
+        // Réponses JSON uniquement (la spec OpenAPI n'annonce plus text/plain ni text/json).
+        o.Filters.Add(new Microsoft.AspNetCore.Mvc.ProducesAttribute("application/json"));
+    }).AddJsonOptions(o => o.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull);
+builder.Services.ConfigureHttpJsonOptions(o =>
+{
+    o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+    // Nombres stricts : la spec OpenAPI les décrit en "integer"/"number" (et non "integer ou string"),
+    // ce qui donne des paramètres int/double dans les clients générés. Sans effet sur la désérialisation des contrôleurs.
+    o.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
+});
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<OpcUaExceptionHandler>();
-builder.Services.AddOpenApi();
+builder.Services.AddGatewayOpenApi();
 builder.Services.AddHealthChecks().AddCheck<OpcUaHealthCheck>("opcua");
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
     // AllowCredentials : requis par le client SignalR JavaScript en cross-origin (withCredentials par défaut).
@@ -60,7 +85,7 @@ if (app.Environment.IsDevelopment())
 app.UseCors();
 app.UseMiddleware<ApiKeyMiddleware>();
 app.MapControllers();
-app.MapHub<OpcUaHub>("/hubs/opcua");
+app.MapHub<OpcUaHub>("/" + OpcUaHubContract.Route);
 app.MapHealthChecks("/health");
 
 app.Run();

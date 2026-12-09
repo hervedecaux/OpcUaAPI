@@ -15,7 +15,7 @@ namespace OpcUaGateway.Api.Security;
 /// </summary>
 public sealed class ApiKeyMiddleware(RequestDelegate next, IOptions<ApiSecurityOptions> options, ILogger<ApiKeyMiddleware> logger)
 {
-    private const string HeaderName = "X-Api-Key";
+    private const string HeaderName = ApiKey.HeaderName;
 
     /// <summary>Revendication posée sur l'utilisateur quand la clé autorise l'écriture (vérifiée par le hub SignalR).</summary>
     public const string WriteClaim = "opcua:write";
@@ -43,10 +43,10 @@ public sealed class ApiKeyMiddleware(RequestDelegate next, IOptions<ApiSecurityO
             return;
         }
 
-        var provided = context.Request.Headers[HeaderName].FirstOrDefault() ?? context.Request.Query["apiKey"].FirstOrDefault();
+        var provided = context.Request.Headers[HeaderName].FirstOrDefault() ?? context.Request.Query[ApiKey.QueryParameter].FirstOrDefault();
         if (provided is null && context.Request.Path.StartsWithSegments("/hubs"))
         {
-            provided = BearerToken(context.Request) ?? context.Request.Query["access_token"].FirstOrDefault();
+            provided = BearerToken(context.Request) ?? context.Request.Query[ApiKey.AccessTokenQueryParameter].FirstOrDefault();
         }
         var entry = provided is null ? null : Find(Encoding.UTF8.GetBytes(provided));
         if (entry is null)

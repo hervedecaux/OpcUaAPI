@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace OpcUaGateway.Api.Models;
+namespace OpcUaGateway.Contracts;
 
 /// <summary>Valeur lue sur un nœud OPC UA.</summary>
 public sealed record NodeValueDto(
@@ -70,7 +70,7 @@ public sealed record ServerStatusDto(
     string? SoftwareVersion,
     IReadOnlyList<string> NamespaceUris);
 
-/// <summary>Notification envoyée sur le flux temps réel (Server-Sent Events).</summary>
+/// <summary>Changement de valeur d'un nœud : événement SSE "datachange" et message SignalR "DataChange" (même format).</summary>
 public sealed record DataChangeDto(string NodeId, JsonElement? Value, string StatusCode, bool IsGood, DateTime? SourceTimestamp);
 
 /// <summary>Variable trouvée par l'exploration (équivalent d'une ligne de la feuille Nodes_Disponibles du script Python).</summary>

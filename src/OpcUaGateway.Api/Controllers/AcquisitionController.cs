@@ -51,6 +51,8 @@ public sealed class AcquisitionController(AcquisitionService acquisition, ISampl
 
     /// <summary>Arrête le monitoring d'un nœud. Les échantillons déjà enregistrés sont conservés.</summary>
     [HttpDelete("nodes")]
+    [ProducesResponseType(HttpStatus.Status204NoContent)]
+    [ProducesResponseType(HttpStatus.Status404NotFound)]
     public async Task<IActionResult> Delete([FromQuery] string nodeId, CancellationToken ct)
         => await acquisition.RemoveNodeAsync(nodeId, ct) ? NoContent() : NotFound();
 
@@ -59,6 +61,8 @@ public sealed class AcquisitionController(AcquisitionService acquisition, ISampl
     /// Exemple : /api/acquisition/samples?nodeId=ns=2;s=Temp&amp;from=2026-12-01T00:00:00Z&amp;to=2026-12-02T00:00:00Z&amp;format=csv
     /// </summary>
     [HttpGet("samples")]
+    [Produces("application/json", "text/csv")]
+    [ProducesResponseType<IReadOnlyList<SampleDto>>(HttpStatus.Status200OK, "application/json")]
     public async Task Samples(
         [FromQuery] string nodeId,
         [FromQuery] DateTime? from,

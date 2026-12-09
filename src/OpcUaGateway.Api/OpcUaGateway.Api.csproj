@@ -4,17 +4,36 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Commentaires XML repris dans la spec OpenAPI (résumés des routes et des paramètres). -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <!-- Spec OpenAPI générée à chaque build (Microsoft.Extensions.ApiDescription.Server) et versionnée dans /openapi :
+       c'est la source du client généré (src/OpcUaGateway.Client) et le contrat à transmettre aux applications consommatrices. -->
+  <PropertyGroup>
+    <OpenApiGenerateDocuments>true</OpenApiGenerateDocuments>
+    <OpenApiDocumentsDirectory>$(MSBuildProjectDirectory)/../../openapi</OpenApiDocumentsDirectory>
+    <OpenApiGenerateDocumentsOptions>--file-name opcuagateway-api --openapi-version OpenApi3_0</OpenApiGenerateDocumentsOptions>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="InterSystems.Data.IRISClient" Version="2.7.0" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.ApiDescription.Server" Version="10.0.15">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
     <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Client" Version="1.5.378.196" />
     <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="11.0.1" />
   </ItemGroup>
 
   <!-- Publication Release : force ASPNETCORE_ENVIRONMENT=Production dans le web.config généré pour IIS
        (prend le pas sur une éventuelle variable système "Development" du serveur). -->
+  <ItemGroup>
+    <ProjectReference Include="..\OpcUaGateway.Contracts\OpcUaGateway.Contracts.csproj" />
+  </ItemGroup>
+
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <EnvironmentName>Production</EnvironmentName>
   </PropertyGroup>

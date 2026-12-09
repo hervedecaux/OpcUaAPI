@@ -1,0 +1,1458 @@
+{
+  "openapi": "3.0.4",
+  "info": {
+    "title": "OPC UA Gateway API",
+    "description": "Accès REST à un serveur OPC UA (lecture, écriture, navigation, méthodes, acquisition IRIS). Temps réel : flux SSE GET /api/subscriptions/stream et hub SignalR /hubs/opcua (contrats dans le package OpcUaGateway.Contracts).",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/acquisition/status": {
+      "get": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "État du service : abonnement, compteurs (reçus, écrits, perdus), tampon, dernière erreur, état par nœud.",
+        "operationId": "Acquisition_Status",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquisitionStatusDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisition/nodes": {
+      "get": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "Liste des nœuds monitorés.",
+        "operationId": "Acquisition_GetNodes",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AcquisitionNode"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "Ajoute un nœud à monitorer, ou met à jour ses paramètres (clé : nodeId). Pris en compte immédiatement.\nExemple : { \"nodeId\": \"ns=2;s=Channel1.Device1.Temperature\", \"samplingIntervalMs\": 500, \"deadbandType\": \"Absolute\", \"deadbandValue\": 0.1 }",
+        "operationId": "Acquisition_Upsert",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcquisitionNode"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcquisitionNode"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcquisitionNode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquisitionNode"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "Arrête le monitoring d'un nœud. Les échantillons déjà enregistrés sont conservés.",
+        "operationId": "Acquisition_Delete",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisition/nodes/batch": {
+      "put": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "Ajoute ou met à jour plusieurs nœuds en un appel.",
+        "operationId": "Acquisition_UpsertMany",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AcquisitionNode"
+                }
+              }
+            },
+            "text/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AcquisitionNode"
+                }
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AcquisitionNode"
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AcquisitionNode"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisition/samples": {
+      "get": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "Export des échantillons d'un nœud sur une période (UTC). format=json (défaut) ou csv.\nExemple : /api/acquisition/samples?nodeId=ns=2;s=Temp&amp;from=2026-12-01T00:00:00Z&amp;to=2026-12-02T00:00:00Z&amp;format=csv",
+        "operationId": "Acquisition_Samples",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 100000
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "json"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SampleDto"
+                  }
+                }
+              },
+              "text/csv": { }
+            }
+          }
+        }
+      }
+    },
+    "/api/nodes/value": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Lit la valeur d'un nœud.",
+        "operationId": "Nodes_ReadValue",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeValueDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/nodes/values": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Lit plusieurs valeurs en GET (pratique pour Excel / Power Query) :\n/api/nodes/values?nodeId=ns=2;s=Canal1.Automate1.Temp&amp;nodeId=ns=2;s=Canal1.Automate1.Pression",
+        "operationId": "Nodes_ReadValuesGet",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NodeValueDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/nodes/read": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Lit plusieurs valeurs en un seul appel au serveur.",
+        "operationId": "Nodes_ReadValues",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadValuesRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadValuesRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadValuesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NodeValueDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/nodes/write": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Écrit une ou plusieurs valeurs. La valeur JSON est convertie vers le type OPC UA du nœud\n(ex. 42 vers Int16, \"12.5\" vers Float, [1,2,3] vers un tableau).",
+        "operationId": "Nodes_WriteValues",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteValuesRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteValuesRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteValuesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WriteResultDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/nodes/browse": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Liste les enfants d'un nœud (par défaut le dossier Objects, i=85).",
+        "operationId": "Nodes_Browse",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "i=85"
+            }
+          },
+          {
+            "name": "allReferences",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowseResultDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/nodes/browse/tree": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Parcourt l'arborescence sur plusieurs niveaux (arbre JSON imbriqué, propriété \"children\").\ndepth : nombre de niveaux (1 à 10, défaut 3) ; maxNodes : nombre maximal de nœuds renvoyés (défaut 2000).\nExemple Kepware : /api/nodes/browse/tree?nodeId=ns=2;s=Channel1&amp;depth=2",
+        "operationId": "Nodes_BrowseTree",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "i=85"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 3
+            }
+          },
+          {
+            "name": "maxNodes",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 2000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowseTreeDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/nodes/browse/variables": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Exploration complète : liste plate de toutes les variables (NodeId, nom, chemin, type, type Excel, accès),\navec les mêmes règles que le script opcua_browse.py : profondeur 12, 3000 variables, nœuds \"_...\" et\n\"Generic Modbus\" ignorés, NodeId numériques ignorés. format=csv pour un fichier directement ouvrable dans Excel.",
+        "operationId": "Nodes_BrowseVariables",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "maxDepth",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 12
+            }
+          },
+          {
+            "name": "maxNodes",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 3000
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "json"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariableExplorationDto"
+                }
+              },
+              "text/csv": { }
+            }
+          }
+        }
+      }
+    },
+    "/api/nodes/details": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Attributs principaux d'un nœud (classe, nom, type, droits d'accès, valeur).",
+        "operationId": "Nodes_Details",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeDetailsDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/nodes/call": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Appelle une méthode OPC UA. Les arguments sont typés d'après la définition de la méthode.",
+        "operationId": "Nodes_Call",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MethodCallRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MethodCallRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/MethodCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResultDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/server/status": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "État de la connexion, état et horloge du serveur, espaces de noms.",
+        "operationId": "Server_GetStatus",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerStatusDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/subscriptions/hub": {
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "État de l'abonnement partagé du hub SignalR /hubs/opcua : nœuds suivis et nombre de clients par nœud.",
+        "operationId": "Subscriptions_HubStatus",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RealtimeStatusDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/subscriptions/stream": {
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Ouvre un flux SSE : un événement \"datachange\" est émis à chaque changement de valeur.\nExemple : GET /api/subscriptions/stream?nodeId=ns=2;s=Temp&amp;nodeId=ns=2;s=Pression&amp;publishingIntervalMs=500\nCôté navigateur : new EventSource(url). L'abonnement OPC UA est supprimé à la fermeture du flux.\nFormat des événements : voir SseStream dans OpcUaGateway.Contracts (data = DataChangeDto en JSON).",
+        "operationId": "Subscriptions_Stream",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "publishingIntervalMs",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "samplingIntervalMs",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AcquisitionNode": {
+        "required": [
+          "nodeId"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeKey": {
+            "type": "integer",
+            "description": "Clé technique, utilisée dans la table des échantillons.",
+            "format": "int32"
+          },
+          "nodeId": {
+            "type": "string",
+            "description": "NodeId OPC UA. La forme \"nsu=...\" est recommandée car stable entre redémarrages du serveur."
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Libellé libre.",
+            "nullable": true
+          },
+          "samplingIntervalMs": {
+            "type": "integer",
+            "description": "Période d'échantillonnage demandée au serveur OPC UA (ms).",
+            "format": "int32"
+          },
+          "deadbandType": {
+            "$ref": "#/components/schemas/DeadbandKind"
+          },
+          "deadbandValue": {
+            "type": "number",
+            "description": "Valeur de la bande morte (unité du tag, ou % si DeadbandKind.Percent).",
+            "format": "double"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Acquisition active pour ce nœud."
+          }
+        },
+        "description": "Nœud à monitorer par le service d'acquisition (persisté dans la table AcqNode)."
+      },
+      "AcquisitionStatusDto": {
+        "required": [
+          "enabled",
+          "subscriptionActive",
+          "monitoredNodes",
+          "rejectedNodes",
+          "samplesReceived",
+          "samplesWritten",
+          "samplesDropped",
+          "bufferedSamples",
+          "lastWriteUtc",
+          "lastError",
+          "nodes"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "subscriptionActive": {
+            "type": "boolean"
+          },
+          "monitoredNodes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "rejectedNodes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "samplesReceived": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "samplesWritten": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "samplesDropped": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bufferedSamples": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lastWriteUtc": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "lastError": {
+            "type": "string",
+            "nullable": true
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeStateDto"
+            }
+          }
+        },
+        "description": "État du service d'acquisition."
+      },
+      "BrowseResultDto": {
+        "required": [
+          "nodeId",
+          "references"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceDto"
+            }
+          }
+        }
+      },
+      "BrowseTreeDto": {
+        "required": [
+          "nodeId",
+          "depth",
+          "nodeCount",
+          "truncated",
+          "children"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "nodeCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceDto"
+            }
+          }
+        },
+        "description": "Résultat d'un browse en arbre."
+      },
+      "CallResultDto": {
+        "required": [
+          "statusCode",
+          "isGood",
+          "outputArguments"
+        ],
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "string"
+          },
+          "isGood": {
+            "type": "boolean"
+          },
+          "outputArguments": {
+            "type": "array"
+          }
+        }
+      },
+      "DeadbandKind": {
+        "enum": [
+          "None",
+          "Absolute",
+          "Percent"
+        ],
+        "description": "Type de bande morte appliqué à un nœud d'acquisition (sérialisé en texte : \"None\", \"Absolute\", \"Percent\")."
+      },
+      "JsonElement": { },
+      "MethodCallRequest": {
+        "required": [
+          "objectId",
+          "methodId",
+          "inputArguments"
+        ],
+        "type": "object",
+        "properties": {
+          "objectId": {
+            "type": "string"
+          },
+          "methodId": {
+            "type": "string"
+          },
+          "inputArguments": {
+            "type": "array",
+            "nullable": true
+          }
+        }
+      },
+      "NodeDetailsDto": {
+        "required": [
+          "nodeId",
+          "nodeClass",
+          "browseName",
+          "displayName",
+          "description",
+          "dataType",
+          "valueRank",
+          "accessLevel",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "nodeClass": {
+            "type": "string"
+          },
+          "browseName": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "dataType": {
+            "type": "string",
+            "nullable": true
+          },
+          "valueRank": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "accessLevel": {
+            "type": "string",
+            "nullable": true
+          },
+          "value": {
+            "oneOf": [
+              {
+                "enum": [
+                  null
+                ],
+                "nullable": true
+              },
+              {
+                "$ref": "#/components/schemas/NodeValueDto"
+              }
+            ]
+          }
+        }
+      },
+      "NodeStateDto": {
+        "required": [
+          "nodeId",
+          "monitored",
+          "status",
+          "samplesReceived",
+          "lastSampleUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "monitored": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "nullable": true
+          },
+          "samplesReceived": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastSampleUtc": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "description": "État d'un nœud d'acquisition."
+      },
+      "NodeValueDto": {
+        "required": [
+          "nodeId",
+          "value",
+          "dataType",
+          "statusCode",
+          "isGood",
+          "sourceTimestamp",
+          "serverTimestamp"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "value": {
+            "oneOf": [
+              {
+                "enum": [
+                  null
+                ],
+                "nullable": true
+              },
+              {
+                "$ref": "#/components/schemas/JsonElement"
+              }
+            ]
+          },
+          "dataType": {
+            "type": "string",
+            "nullable": true
+          },
+          "statusCode": {
+            "type": "string"
+          },
+          "isGood": {
+            "type": "boolean"
+          },
+          "sourceTimestamp": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "serverTimestamp": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "description": "Valeur lue sur un nœud OPC UA."
+      },
+      "ProblemDetails": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "instance": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ReadValuesRequest": {
+        "required": [
+          "nodeIds"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "RealtimeNodeDto": {
+        "required": [
+          "nodeId",
+          "clients",
+          "status",
+          "lastSourceTimestamp"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "clients": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          },
+          "lastSourceTimestamp": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "description": "Nœud suivi par le hub SignalR, avec le nombre de clients abonnés."
+      },
+      "RealtimeStatusDto": {
+        "required": [
+          "subscriptionCreated",
+          "connections",
+          "nodeCount",
+          "nodes"
+        ],
+        "type": "object",
+        "properties": {
+          "subscriptionCreated": {
+            "type": "boolean"
+          },
+          "connections": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "nodeCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RealtimeNodeDto"
+            }
+          }
+        },
+        "description": "État de l'abonnement partagé du hub SignalR (GET /api/subscriptions/hub)."
+      },
+      "ReferenceDto": {
+        "required": [
+          "nodeId",
+          "browseName",
+          "displayName",
+          "nodeClass",
+          "typeDefinition",
+          "referenceType",
+          "isForward",
+          "hasChildren"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "browseName": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "nodeClass": {
+            "type": "string"
+          },
+          "typeDefinition": {
+            "type": "string",
+            "nullable": true
+          },
+          "referenceType": {
+            "type": "string"
+          },
+          "isForward": {
+            "type": "boolean"
+          },
+          "hasChildren": {
+            "type": "boolean"
+          },
+          "dataType": {
+            "type": "string",
+            "nullable": true
+          },
+          "valueRank": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "accessLevel": {
+            "type": "string",
+            "nullable": true
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceDto"
+            },
+            "description": "Enfants (browse en arbre uniquement ; null si le nœud n'a pas été développé).",
+            "nullable": true
+          }
+        },
+        "description": "Nœud trouvé lors d'un browse."
+      },
+      "SampleDto": {
+        "required": [
+          "nodeId",
+          "sourceTime",
+          "serverTime",
+          "numValue",
+          "textValue",
+          "statusCode",
+          "isGood"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "sourceTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "serverTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "numValue": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "textValue": {
+            "type": "string",
+            "nullable": true
+          },
+          "statusCode": {
+            "type": "string"
+          },
+          "isGood": {
+            "type": "boolean"
+          }
+        },
+        "description": "Échantillon renvoyé par l'API d'export."
+      },
+      "ServerStatusDto": {
+        "required": [
+          "endpointUrl",
+          "connected",
+          "reconnecting",
+          "securityMode",
+          "securityPolicy",
+          "serverState",
+          "serverCurrentTime",
+          "productName",
+          "softwareVersion",
+          "namespaceUris"
+        ],
+        "type": "object",
+        "properties": {
+          "endpointUrl": {
+            "type": "string"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "reconnecting": {
+            "type": "boolean"
+          },
+          "securityMode": {
+            "type": "string",
+            "nullable": true
+          },
+          "securityPolicy": {
+            "type": "string",
+            "nullable": true
+          },
+          "serverState": {
+            "type": "string",
+            "nullable": true
+          },
+          "serverCurrentTime": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "productName": {
+            "type": "string",
+            "nullable": true
+          },
+          "softwareVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "namespaceUris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Stream": {
+        "type": "string",
+        "format": "binary"
+      },
+      "VariableExplorationDto": {
+        "required": [
+          "startNodeId",
+          "variableCount",
+          "truncated",
+          "variables"
+        ],
+        "type": "object",
+        "properties": {
+          "startNodeId": {
+            "type": "string"
+          },
+          "variableCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariableInfoDto"
+            }
+          }
+        }
+      },
+      "VariableInfoDto": {
+        "required": [
+          "nodeId",
+          "name",
+          "path",
+          "dataType",
+          "excelType",
+          "access"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "dataType": {
+            "type": "string"
+          },
+          "excelType": {
+            "type": "string"
+          },
+          "access": {
+            "type": "string"
+          }
+        },
+        "description": "Variable trouvée par l'exploration (équivalent d'une ligne de la feuille Nodes_Disponibles du script Python)."
+      },
+      "WriteItem": {
+        "required": [
+          "nodeId",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/JsonElement"
+          }
+        }
+      },
+      "WriteResultDto": {
+        "required": [
+          "nodeId",
+          "statusCode",
+          "isGood"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "statusCode": {
+            "type": "string"
+          },
+          "isGood": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "WriteValuesRequest": {
+        "required": [
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WriteItem"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "ApiKey": {
+        "type": "apiKey",
+        "description": "Clé d'API (en-tête X-Api-Key, ou paramètre ?apiKey= pour EventSource). Facultative si l'API n'a aucune clé configurée.",
+        "name": "X-Api-Key",
+        "in": "header"
+      }
+    }
+  },
+  "security": [
+    {
+      "ApiKey": [ ]
+    }
+  ],
+  "tags": [
+    {
+      "name": "Acquisition"
+    },
+    {
+      "name": "Nodes"
+    },
+    {
+      "name": "Server"
+    },
+    {
+      "name": "Subscriptions"
+    }
+  ]
+}
