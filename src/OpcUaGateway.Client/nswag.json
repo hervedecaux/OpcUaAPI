@@ -1,0 +1,76 @@
+{
+  "runtime": "Net100",
+  "defaultVariables": null,
+  "documentGenerator": {
+    "fromDocument": {
+      "url": "../../openapi/opcuagateway-api.json",
+      "output": null,
+      "newLineBehavior": "LF"
+    }
+  },
+  "codeGenerators": {
+    "openApiToCSharpClient": {
+      "clientBaseClass": null,
+      "generateClientClasses": true,
+      "generateClientInterfaces": true,
+      "clientBaseInterface": null,
+      "injectHttpClient": true,
+      "disposeHttpClient": false,
+      "useBaseUrl": false,
+      "generateBaseUrlProperty": false,
+      "generateSyncMethods": false,
+      "generateOptionalParameters": true,
+      "exposeJsonSerializerSettings": false,
+      "jsonLibrary": "SystemTextJson",
+      "jsonSerializerSettingsTransformationMethod": "GatewayJson.Configure",
+      "className": "{controller}Client",
+      "operationGenerationMode": "MultipleClientsFromOperationId",
+      "generateExceptionClasses": true,
+      "exceptionClass": "GatewayApiException",
+      "wrapDtoExceptions": true,
+      "responseArrayType": "System.Collections.Generic.IReadOnlyList",
+      "parameterArrayType": "System.Collections.Generic.IEnumerable",
+      "parameterDictionaryType": "System.Collections.Generic.IDictionary",
+      "responseDictionaryType": "System.Collections.Generic.IDictionary",
+      "arrayType": "System.Collections.Generic.IReadOnlyList",
+      "arrayInstanceType": "System.Collections.Generic.List",
+      "arrayBaseType": "System.Collections.Generic.List",
+      "namespace": "OpcUaGateway.Client",
+      "additionalNamespaceUsages": [
+        "OpcUaGateway.Contracts",
+        "System.Text.Json"
+      ],
+      "generateDtoTypes": true,
+      "excludedTypeNames": [
+        "AcquisitionNode",
+        "AcquisitionStatusDto",
+        "BrowseResultDto",
+        "BrowseTreeDto",
+        "CallResultDto",
+        "DeadbandKind",
+        "JsonElement",
+        "MethodCallRequest",
+        "NodeDetailsDto",
+        "NodeStateDto",
+        "NodeValueDto",
+        "ReadValuesRequest",
+        "RealtimeNodeDto",
+        "RealtimeStatusDto",
+        "ReferenceDto",
+        "SampleDto",
+        "ServerStatusDto",
+        "VariableExplorationDto",
+        "VariableInfoDto",
+        "WriteItem",
+        "WriteResultDto",
+        "WriteValuesRequest"
+      ],
+      "generateNullableReferenceTypes": true,
+      "generateOptionalPropertiesAsNullable": true,
+      "dateTimeType": "System.DateTime",
+      "dateType": "System.DateTime",
+      "output": "Generated/OpcUaGatewayClient.g.cs",
+      "newLineBehavior": "LF"
+    }
+  }
+}

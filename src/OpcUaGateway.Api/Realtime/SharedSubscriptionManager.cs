@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using Opc.Ua;
 using Opc.Ua.Client;
-using OpcUaGateway.Api.Models;
 using OpcUaGateway.Api.Opc;
 
 namespace OpcUaGateway.Api.Realtime;

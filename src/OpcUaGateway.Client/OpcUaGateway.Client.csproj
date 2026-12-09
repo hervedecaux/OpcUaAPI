@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Client C# typé de l'API OPC UA Gateway :
+       - REST : classes NodesClient, ServerClient, AcquisitionClient, SubscriptionsClient générées par NSwag
+         depuis la spec versionnée openapi/opcuagateway-api.json (Generated/OpcUaGatewayClient.g.cs) ;
+         les DTO ne sont pas regénérés, ce sont ceux de OpcUaGateway.Contracts ;
+       - SSE : extension StreamDataChangesAsync (IAsyncEnumerable<DataChangeDto>) ;
+       - SignalR : OpcUaHubConnection, appels typés du hub /hubs/opcua (contrat IOpcUaHub). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+
+    <PackageId>OpcUaGateway.Client</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>OpcUaGateway</Authors>
+    <Description>Client typé de l'API OPC UA Gateway (REST généré par NSwag, flux SSE, hub SignalR).</Description>
+    <PackageTags>opcua;signalr;sse;client;nswag</PackageTags>
+    <IsPackable>true</IsPackable>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpcUaGateway.Contracts\OpcUaGateway.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="8.0.34" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+    <PackageReference Include="System.Net.ServerSentEvents" Version="10.0.16" />
+    <PackageReference Include="NSwag.MSBuild" Version="14.8.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- Regénère le client quand la spec (ou la configuration NSwag) change. Le fichier généré est versionné :
+       les différences de contrat apparaissent dans les revues de code. -->
+  <Target Name="GenerateOpcUaGatewayClient" BeforeTargets="BeforeBuild"
+          Inputs="nswag.json;..\..\openapi\opcuagateway-api.json" Outputs="Generated\OpcUaGatewayClient.g.cs">
+    <Exec Command="$(NSwagExe_Net100) run nswag.json /variables:Configuration=$(Configuration)" WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
+
+</Project>

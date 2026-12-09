@@ -1,21 +1,13 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
-using OpcUaGateway.Api.Models;
 using OpcUaGateway.Api.Opc;
 using OpcUaGateway.Api.Options;
 using OpcUaGateway.Api.Security;
 
 namespace OpcUaGateway.Api.Realtime;
 
-/// <summary>Méthodes appelées par le serveur sur les clients connectés au hub.</summary>
-public interface IOpcUaHubClient
-{
-    /// <summary>Changement de valeur d'un nœud suivi (message "DataChange").</summary>
-    Task DataChange(DataChangeDto change);
-}
-
 /// <summary>
-/// Hub SignalR temps réel (route /hubs/opcua).
+/// Hub SignalR temps réel (route /hubs/opcua, contrat : <see cref="IOpcUaHub"/> et <see cref="IOpcUaHubClient"/> dans OpcUaGateway.Contracts).
 /// Le client s'abonne et se désabonne à la volée ; chaque nœud correspond à un groupe SignalR,
 /// et un seul monitored item OPC UA est partagé par nœud entre tous les clients (voir <see cref="SharedSubscriptionManager"/>).
 /// Authentification : la même clé d'API que l'API REST (?apiKey=..., en-tête X-Api-Key ou accessTokenFactory).
@@ -25,7 +17,7 @@ public sealed class OpcUaHub(
     OpcUaClientService opc,
     OpcUaExplorer explorer,
     IOptions<ApiSecurityOptions> security,
-    ILogger<OpcUaHub> logger) : Hub<IOpcUaHubClient>
+    ILogger<OpcUaHub> logger) : Hub<IOpcUaHubClient>, IOpcUaHub
 {
     /// <summary>
     /// S'abonne à une liste de nœuds. Retourne, pour chaque nœud, s'il est accepté et la dernière valeur connue

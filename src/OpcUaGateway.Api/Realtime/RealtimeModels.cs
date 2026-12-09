@@ -1,6 +1,5 @@
 using Opc.Ua;
 using Microsoft.AspNetCore.SignalR;
-using OpcUaGateway.Api.Models;
 using OpcUaGateway.Api.Opc;
 
 namespace OpcUaGateway.Api.Realtime;
@@ -22,19 +21,6 @@ public sealed class RealtimeOptions
     /// <summary>Période de vérification de l'abonnement (recréation après une perte de session OPC UA).</summary>
     public int SupervisionIntervalMs { get; set; } = 5_000;
 }
-
-/// <summary>Résultat d'abonnement d'un nœud. Status : "Good", "Pending" (serveur OPC UA indisponible, suivi dès son retour) ou code Bad.</summary>
-public sealed record SubscribeResultDto(string NodeId, bool Ok, string Status, DataChangeDto? LastValue, string? Error = null);
-
-public sealed record EquipmentSubscriptionDto(
-    string NodeId,
-    bool Truncated,
-    IReadOnlyList<VariableInfoDto> Variables,
-    IReadOnlyList<SubscribeResultDto> Results);
-
-public sealed record RealtimeNodeDto(string NodeId, int Clients, string Status, DateTime? LastSourceTimestamp);
-
-public sealed record RealtimeStatusDto(bool SubscriptionCreated, int Connections, int NodeCount, IReadOnlyList<RealtimeNodeDto> Nodes);
 
 /// <summary>Traduit les erreurs OPC UA en HubException (message lisible côté client au lieu d'une erreur générique).</summary>
 public sealed class OpcUaHubFilter(ILogger<OpcUaHubFilter> logger) : IHubFilter

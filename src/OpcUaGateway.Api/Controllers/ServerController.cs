@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
 using Opc.Ua;
-using OpcUaGateway.Api.Models;
 using OpcUaGateway.Api.Opc;
 
 namespace OpcUaGateway.Api.Controllers;

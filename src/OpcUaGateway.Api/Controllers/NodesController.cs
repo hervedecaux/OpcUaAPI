@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using OpcUaGateway.Api.Models;
 using OpcUaGateway.Api.Opc;
 
 namespace OpcUaGateway.Api.Controllers;
@@ -80,6 +79,8 @@ public sealed class NodesController(OpcUaClientService opc, OpcUaExplorer explor
     /// "Generic Modbus" ignorés, NodeId numériques ignorés. format=csv pour un fichier directement ouvrable dans Excel.
     /// </summary>
     [HttpGet("browse/variables")]
+    [Produces("application/json", "text/csv")]
+    [ProducesResponseType<VariableExplorationDto>(HttpStatus.Status200OK, "application/json")]
     public async Task<IActionResult> BrowseVariables(
         [FromQuery] string? nodeId = null,
         [FromQuery] int maxDepth = OpcUaExplorer.DefaultMaxDepth,

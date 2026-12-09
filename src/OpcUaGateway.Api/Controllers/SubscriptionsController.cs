@@ -19,9 +19,11 @@ public sealed class SubscriptionsController(OpcUaSubscriptionService subscriptio
     /// Ouvre un flux SSE : un événement "datachange" est émis à chaque changement de valeur.
     /// Exemple : GET /api/subscriptions/stream?nodeId=ns=2;s=Temp&amp;nodeId=ns=2;s=Pression&amp;publishingIntervalMs=500
     /// Côté navigateur : new EventSource(url). L'abonnement OPC UA est supprimé à la fermeture du flux.
+    /// Format des événements : voir SseStream dans OpcUaGateway.Contracts (data = DataChangeDto en JSON).
     /// </summary>
     [HttpGet("stream")]
     [Produces("text/event-stream")]
+    [ProducesResponseType<Stream>(HttpStatus.Status200OK, "text/event-stream")]
     public async Task Stream(
         [FromQuery] string[] nodeId,
         [FromQuery] int? publishingIntervalMs,
@@ -45,7 +47,7 @@ public sealed class SubscriptionsController(OpcUaSubscriptionService subscriptio
         {
             await foreach (var change in subscriptions.StreamAsync(nodeId, publishingIntervalMs, samplingIntervalMs, ct))
             {
-                await Response.WriteAsync($"event: datachange\ndata: {JsonSerializer.Serialize(change, json)}\n\n", ct);
+                await Response.WriteAsync($"event: {SseStream.Events.DataChange}\ndata: {JsonSerializer.Serialize(change, json)}\n\n", ct);
                 await Response.Body.FlushAsync(ct);
             }
         }

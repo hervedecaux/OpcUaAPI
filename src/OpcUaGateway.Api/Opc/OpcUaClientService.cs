@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Opc.Ua;
 using Opc.Ua.Client;
-using OpcUaGateway.Api.Models;
 
 namespace OpcUaGateway.Api.Opc;
 

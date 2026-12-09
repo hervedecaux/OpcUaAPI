@@ -247,6 +247,83 @@ await connection.InvokeAsync("Write", new[] { new { nodeId = "ns=2;s=Canal1.Auto
 public sealed record DataChange(string NodeId, System.Text.Json.JsonElement? Value, string StatusCode, bool IsGood, DateTime? SourceTimestamp);
 ```
 
+## Transmettre l'API aux applications consommatrices
+
+Trois éléments, du plus général au plus intégré :
+
+| Élément | Emplacement | Pour qui |
+|---------|-------------|----------|
+| Spec OpenAPI 3.0 | `openapi/opcuagateway-api.json` | tout langage (NSwag, Kiota, OpenAPI Generator, Postman, Power Query...) |
+| Contrats partagés | `src/OpcUaGateway.Contracts` (package `OpcUaGateway.Contracts`) | applications .NET : DTO, hub SignalR, format SSE |
+| Client C# typé | `src/OpcUaGateway.Client` (package `OpcUaGateway.Client`) | applications .NET : REST, SSE et SignalR prêts à l'emploi |
+
+Exemple complet (REST + SSE + SignalR) : `samples/OpcUaGateway.ClientSample`, à lancer avec le serveur de démo et l'API démarrés :
+
+```bash
+dotnet run --project samples/OpcUaGateway.ClientSample -- http://localhost:5145 - "ns=2;s=Demo.Temperature" "ns=2;s=Demo.Counter"
+```
+
+(2e argument : la clé d'API, ou `-` sans clé.)
+
+### Spec OpenAPI générée au build
+
+Chaque `dotnet build` de l'API régénère `openapi/opcuagateway-api.json` (package `Microsoft.Extensions.ApiDescription.Server`,
+réglages dans `src/OpcUaGateway.Api/OpenApi/OpenApiSetup.cs`). Le fichier est versionné : toute évolution du contrat
+apparaît dans la revue de code. Pendant cette génération, l'application est construite sans démarrer ses services de fond
+(pas de connexion OPC UA ni IRIS). La même spec est servie à l'exécution sur `/openapi/v1.json` (Development).
+
+Chaque opération a un `operationId` stable `Contrôleur_Action` (ex. `Nodes_ReadValues`), qui donne le nom des méthodes
+des clients générés, et la clé d'API est déclarée (schéma `ApiKey`, en-tête `X-Api-Key`).
+
+### Projet Contracts
+
+Les DTO de l'API (`NodeValueDto`, `WriteValuesRequest`, `AcquisitionNode`, `DataChangeDto`...) sont définis dans
+`OpcUaGateway.Contracts`, référencé par l'API : un seul endroit, impossible de diverger. Il contient aussi :
+
+- `OpcUaHubContract` : route `hubs/opcua`, noms des méthodes (`Methods.Subscribe`...) et du message `Events.DataChange` ;
+- `IOpcUaHub` (implémentée par le hub) et `IOpcUaHubClient` (messages serveur vers client) ;
+- `SseStream` : route, paramètres et événement `datachange` du flux SSE, `BuildUrl(...)` ;
+- `ApiKey` : en-tête `X-Api-Key`, paramètres `apiKey` et `access_token`.
+
+Cible .NET 8, sans dépendance externe.
+
+### Client C# généré (NSwag)
+
+`OpcUaGateway.Client` est généré par NSwag (`NSwag.MSBuild`, configuration `src/OpcUaGateway.Client/nswag.json`)
+à partir de la spec versionnée, dans `Generated/OpcUaGatewayClient.g.cs` (versionné lui aussi). Il est régénéré
+automatiquement au build quand la spec change ; la solution compile l'API avant le client. Les DTO ne sont pas
+régénérés : le client utilise ceux de `OpcUaGateway.Contracts`.
+
+```csharp
+builder.Services.AddOpcUaGatewayClient(new Uri("https://serveur/opcua-gateway/"), apiKey);
+// injecte INodesClient, IServerClient, IAcquisitionClient, ISubscriptionsClient
+
+var valeurs = await nodes.ReadValuesAsync(new ReadValuesRequest(["ns=2;s=Canal1.Automate1.Temp"]));
+
+await foreach (var change in subscriptions.StreamDataChangesAsync(["ns=2;s=Canal1.Automate1.Temp"], cancellationToken: ct))
+{
+    // DataChangeDto
+}
+
+await using var hub = OpcUaHubConnection.Create(new Uri("https://serveur/opcua-gateway/"), apiKey);
+hub.DataChange += c => Console.WriteLine($"{c.NodeId} = {c.Value}");
+await hub.StartAsync();
+await hub.Subscribe(["ns=2;s=Canal1.Automate1.Temp"]);
+```
+
+Les erreurs HTTP lèvent `GatewayApiException` (`StatusCode`, `Response` = corps ProblemDetails).
+
+### Publier les packages NuGet
+
+```bash
+dotnet pack src/OpcUaGateway.Contracts -c Release -o ./packages
+dotnet pack src/OpcUaGateway.Client    -c Release -o ./packages
+dotnet nuget push "./packages/*.nupkg" --source <flux NuGet interne> --api-key <clé>
+```
+
+Un dossier partagé (`dotnet nuget add source \\serveur\nuget`) ou un flux Azure Artifacts / GitHub Packages suffit.
+Augmenter `<Version>` dans les deux `.csproj` à chaque évolution du contrat.
+
 ## Configuration (`appsettings.json`, section `OpcUa`)
 
 | Clé | Défaut | Rôle |
@@ -466,7 +543,12 @@ src/OpcUaGateway.Api
 │   ├── OpcUaHub                  hub SignalR /hubs/opcua (abonnement à la volée, lecture, écriture)
 │   └── SharedSubscriptionManager abonnement OPC UA partagé, compteur de références par nœud, supervision
 ├── Security/ApiKeyMiddleware.cs
-└── Options/OpcUaOptions.cs
+├── Options/OpcUaOptions.cs
+├── OpenApi/OpenApiSetup.cs  réglages de la spec OpenAPI (operationId, clé d'API, OpenAPI 3.0)
+src/OpcUaGateway.Contracts  DTO, contrat du hub SignalR, format SSE (package NuGet)
+src/OpcUaGateway.Client     client typé : REST généré par NSwag, SSE, SignalR (package NuGet)
+openapi/                    spec OpenAPI générée au build (versionnée)
+samples/OpcUaGateway.ClientSample  exemple d'application consommatrice
 tools/OpcUaDemoServer       serveur OPC UA de test (variables simulées + méthode Add)
 tools/OpcUaGateway.TestApp  application Blazor de test de l'API (REST, SSE, SignalR)
 ```
