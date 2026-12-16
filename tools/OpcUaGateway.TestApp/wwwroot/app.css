@@ -97,3 +97,27 @@ table.grid td.value { font-family: Consolas, monospace; max-width: 24rem; word-b
 a.link { cursor: pointer; color: var(--accent); text-decoration: underline; }
 #blazor-error-ui { background: lightyellow; bottom: 0; box-shadow: 0 -1px 2px rgba(0,0,0,.2); display: none; left: 0; padding: .6rem 1.25rem .7rem 1.25rem; position: fixed; width: 100%; z-index: 1000; }
 #blazor-error-ui .dismiss { cursor: pointer; position: absolute; right: .75rem; top: .5rem; }
+/* Graphe d'historique décompressé */
+.history-chart { width: 100%; height: auto; background: white; border: 1px solid var(--border); border-radius: 4px; margin-top: .75rem; }
+.history-chart .grid-line { stroke: #eef2f7; stroke-width: 1; }
+.history-chart .axis { stroke: #94a3b8; stroke-width: 1; }
+.history-chart .tick { font-size: 11px; fill: var(--muted); }
+.history-chart .line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.history-chart .line.good { stroke: var(--accent); }
+.history-chart .line.uncertain { stroke: var(--warn); stroke-dasharray: 5 4; }
+.history-chart .sample { fill: var(--accent); }
+.history-chart .outage { fill: rgba(100, 116, 139, .18); }
+.history-chart .outage-dataloss { fill: rgba(198, 40, 40, .15); }
+.history-chart .outage-iris { fill: rgba(178, 106, 0, .10); }
+.band-gap { fill: var(--bad); background: var(--bad); }
+.band-bad { fill: var(--warn); background: var(--warn); }
+.band-nodata { fill: #cbd5e1; background: #cbd5e1; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: .4rem; color: var(--muted); font-size: .9em; }
+.chart-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.chart-legend i { display: inline-block; }
+.lg-line { width: 22px; border-top: 2px solid var(--accent); }
+.lg-line.dashed { border-top: 2px dashed var(--warn); }
+.lg-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.lg-box { width: 14px; height: 10px; }
+.lg-box.outage { background: rgba(100, 116, 139, .3); }
+tr.active-outage td { background: #fff4f4; }

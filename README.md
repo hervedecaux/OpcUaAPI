@@ -32,6 +32,8 @@ Petite application Blazor Server (.NET 10) qui exerce toutes les fonctions de l'
 | Temps réel SSE | `GET /api/subscriptions/stream`, au choix par le client .NET (HttpClient) ou par le navigateur (`EventSource` + `?apiKey=`) |
 | Temps réel SignalR | hub `/hubs/opcua` : `Subscribe`, `SubscribeEquipment`, `Unsubscribe`, `UnsubscribeAll`, `GetSubscriptions`, `Read`, `Write`, messages `DataChange`, reconnexion automatique ; clé par en-tête, `?apiKey=` ou `accessTokenFactory` ; transport au choix ; `GET /api/subscriptions/hub` |
 | Acquisition IRIS | `GET status`, `GET/PUT/DELETE nodes`, `PUT nodes/batch`, `GET samples` (JSON et CSV) |
+| Historique (graphe) | `GET /api/acquisition/history` : graphe SVG en escalier, interruptions grisées, trous (`Gap`, `Bad`, `NoData`) marqués sous l'axe, mode changements ou pas fixe |
+| Interruptions | `GET /api/acquisition/outages/active` (actualisation automatique) et `GET /api/acquisition/outages` (période, filtre par source, totaux) |
 
 Chaque appel affiche la requête, le statut HTTP, la durée et la réponse JSON. Les paramètres (URL, clé) valent pour un onglet :
 deux onglets permettent de comparer une clé lecture seule et une clé lecture/écriture, ou de vérifier qu'un nœud SignalR

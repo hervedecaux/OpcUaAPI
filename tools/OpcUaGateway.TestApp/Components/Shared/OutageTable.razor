@@ -1,0 +1,28 @@
+@* Tableau d'interruptions du journal (en cours surlignées). *@
+<table class="grid">
+    <thead><tr><th>Source</th><th>Début</th><th>Fin</th><th>Durée</th><th>Cause</th><th>Fin constatée</th></tr></thead>
+    <tbody>
+        @foreach (var o in Outages)
+        {
+            <tr class="@(o.End is null ? "active-outage" : "")">
+                <td><span class="badge @SourceClass(o.Source)">@Outage.SourceLabel(o.Source)</span></td>
+                <td>@o.Start.ToLocalTime().ToString("G")</td>
+                <td>@(o.End?.ToLocalTime().ToString("G") ?? "en cours")</td>
+                <td>@Outage.FormatDuration(o.DurationSeconds)</td>
+                <td>@o.Cause</td>
+                <td>@o.EndCause</td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Outage> Outages { get; set; } = [];
+
+    private static string SourceClass(string source) => source switch
+    {
+        "OpcUa" or "DataLoss" => "bad",
+        "Iris" or "Service" => "warn",
+        _ => "",
+    };
+}
