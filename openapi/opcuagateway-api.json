@@ -243,6 +243,153 @@
         }
       }
     },
+    "/api/acquisition/history": {
+      "get": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "Historique décompressé d'un nœud entre deux dates (UTC), prêt pour un graphe.\nL'acquisition en deadband n'enregistre que les changements significatifs : la valeur est maintenue jusqu'au changement suivant,\nen partant de la dernière valeur connue avant `from`. Les interruptions du journal (perte OPC UA, arrêt de l'API,\néchantillons perdus) ne sont pas comblées : la valeur y est inconnue (qualité `Gap`, valeur null) jusqu'au prochain échantillon.\nSans `stepMs` : un point par changement d'état plus un point final à `to` (tracé en escalier, « step-after »).\nAvec `stepMs` : un point tous les stepMs de `from` (inclus) à `to` (exclu).\nExemple : /api/acquisition/history?nodeId=ns=2;s=Temp&amp;from=2026-12-01T00:00:00Z&amp;to=2026-12-02T00:00:00Z&amp;stepMs=60000",
+        "operationId": "Acquisition_History",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "description": "NodeId du nœud acquis.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Début (UTC), par défaut `to` - 1 h.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Fin (UTC), par défaut maintenant.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "stepMs",
+            "in": "query",
+            "description": "Pas d'échantillonnage en ms (optionnel).",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "includeIrisOutages",
+            "in": "query",
+            "description": "Traiter aussi les coupures IRIS comme des trous. Par défaut non : pendant une coupure IRIS\n    les échantillons sont gardés en mémoire puis écrits, seules les pertes effectives (source DataLoss) créent un trou.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeHistoryDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisition/outages": {
+      "get": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "Journal des interruptions qui recoupent une période (UTC, 7 derniers jours par défaut) :\npertes OPC UA, coupures IRIS, arrêts de l'API, échantillons perdus. Début, fin (null si en cours), durée, source, cause.",
+        "operationId": "Acquisition_Outages",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Début (UTC), par défaut `to` - 7 jours.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Fin (UTC), par défaut maintenant.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "Filtre optionnel sur une ou plusieurs sources (OpcUa, Iris, Service, DataLoss).",
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/OutageSource"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OutageDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisition/outages/active": {
+      "get": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "Interruptions en cours (connexion OPC UA ou IRIS perdue en ce moment).",
+        "operationId": "Acquisition_ActiveOutages",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OutageDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/nodes/value": {
       "get": {
         "tags": [
@@ -893,6 +1040,54 @@
         ],
         "description": "Type de bande morte appliqué à un nœud d'acquisition (sérialisé en texte : \"None\", \"Absolute\", \"Percent\")."
       },
+      "HistoryPointDto": {
+        "required": [
+          "time",
+          "value",
+          "textValue",
+          "quality",
+          "sampleTime"
+        ],
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "string",
+            "description": "Instant du point (UTC).",
+            "format": "date-time"
+          },
+          "value": {
+            "type": "number",
+            "description": "Valeur numérique (booléens en 0/1), null si la qualité n'est pas Good/Uncertain ou si la valeur n'est pas numérique.",
+            "format": "double",
+            "nullable": true
+          },
+          "textValue": {
+            "type": "string",
+            "description": "Valeur non numérique (texte, JSON), null sinon.",
+            "nullable": true
+          },
+          "quality": {
+            "$ref": "#/components/schemas/HistoryQuality"
+          },
+          "sampleTime": {
+            "type": "string",
+            "description": "Horodatage source de l'échantillon enregistré qui donne la valeur (différent de Time si la valeur est maintenue).",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "description": "Point d'une série décompressée."
+      },
+      "HistoryQuality": {
+        "enum": [
+          "Good",
+          "Uncertain",
+          "Bad",
+          "Gap",
+          "NoData"
+        ],
+        "description": "Qualité d'un point d'historique décompressé (sérialisée en texte)."
+      },
       "JsonElement": { },
       "MethodCallRequest": {
         "required": [
@@ -971,6 +1166,65 @@
             ]
           }
         }
+      },
+      "NodeHistoryDto": {
+        "required": [
+          "nodeId",
+          "fromUtc",
+          "toUtc",
+          "stepMs",
+          "sampleCount",
+          "truncated",
+          "points",
+          "outages"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string",
+            "description": "NodeId demandé."
+          },
+          "fromUtc": {
+            "type": "string",
+            "description": "Début de la période (inclus).",
+            "format": "date-time"
+          },
+          "toUtc": {
+            "type": "string",
+            "description": "Fin de la période.",
+            "format": "date-time"
+          },
+          "stepMs": {
+            "type": "integer",
+            "description": "Pas d'échantillonnage demandé, null en mode « changements » (un point par changement d'état, à tracer en escalier).",
+            "format": "int32",
+            "nullable": true
+          },
+          "sampleCount": {
+            "type": "integer",
+            "description": "Nombre d'échantillons enregistrés lus sur la période.",
+            "format": "int32"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "true si la période contient plus d'échantillons que la limite : la série s'arrête au dernier échantillon lu."
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoryPointDto"
+            },
+            "description": "Points de la série, par ordre chronologique."
+          },
+          "outages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutageDto"
+            },
+            "description": "Interruptions qui recoupent la période (pour les afficher en zones grisées)."
+          }
+        },
+        "description": "Historique décompressé d'un nœud entre deux dates, prêt pour un graphe."
       },
       "NodeStateDto": {
         "required": [
@@ -1054,6 +1308,62 @@
           }
         },
         "description": "Valeur lue sur un nœud OPC UA."
+      },
+      "OutageDto": {
+        "required": [
+          "id",
+          "source",
+          "startUtc",
+          "endUtc",
+          "durationSeconds",
+          "cause",
+          "endCause"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Identifiant de l'interruption."
+          },
+          "source": {
+            "$ref": "#/components/schemas/OutageSource"
+          },
+          "startUtc": {
+            "type": "string",
+            "description": "Début de l'interruption (UTC).",
+            "format": "date-time"
+          },
+          "endUtc": {
+            "type": "string",
+            "description": "Fin de l'interruption (UTC), null si elle est toujours en cours.",
+            "format": "date-time",
+            "nullable": true
+          },
+          "durationSeconds": {
+            "type": "number",
+            "description": "Durée en secondes (jusqu'à maintenant si l'interruption est en cours).",
+            "format": "double"
+          },
+          "cause": {
+            "type": "string",
+            "description": "Cause constatée au début (message d'erreur, code OPC UA...)."
+          },
+          "endCause": {
+            "type": "string",
+            "description": "Comment l'interruption s'est terminée (reconnexion, redémarrage...).",
+            "nullable": true
+          }
+        },
+        "description": "Une interruption du journal des connexions (table ConnectionLog)."
+      },
+      "OutageSource": {
+        "enum": [
+          "OpcUa",
+          "Iris",
+          "Service",
+          "DataLoss"
+        ],
+        "description": "Origine d'une interruption enregistrée dans le journal des connexions (sérialisée en texte)."
       },
       "ProblemDetails": {
         "type": "object",

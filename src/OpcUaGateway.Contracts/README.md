@@ -2,7 +2,8 @@
 
 Contrats de l'API OPC UA Gateway, partagés entre l'API et les applications consommatrices :
 
-- **DTO REST** : `NodeValueDto`, `WriteValuesRequest`, `BrowseResultDto`, `AcquisitionNode`, etc. (JSON camelCase) ;
+- **DTO REST** : `NodeValueDto`, `WriteValuesRequest`, `BrowseResultDto`, `AcquisitionNode`,
+  `NodeHistoryDto` (historique décompressé), `OutageDto` (journal des interruptions), etc. (JSON camelCase) ;
 - **Hub SignalR** `/hubs/opcua` : `OpcUaHubContract` (route, noms des méthodes et des messages),
   `IOpcUaHub` (méthodes appelables) et `IOpcUaHubClient` (message `DataChange`) ;
 - **Flux SSE** `GET /api/subscriptions/stream` : `SseStream` (route, paramètres, événement `datachange`, `BuildUrl`) ;

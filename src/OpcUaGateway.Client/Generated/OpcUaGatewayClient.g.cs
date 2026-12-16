@@ -83,6 +83,46 @@ namespace OpcUaGateway.Client
         /// <exception cref="GatewayApiException">A server side error occurred.</exception>
         System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<SampleDto>> SamplesAsync(string nodeId, System.DateTime? from = null, System.DateTime? to = null, int? limit = null, string? format = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
 
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Historique décompressé d'un nœud entre deux dates (UTC), prêt pour un graphe.
+        /// <br/>L'acquisition en deadband n'enregistre que les changements significatifs : la valeur est maintenue jusqu'au changement suivant,
+        /// <br/>en partant de la dernière valeur connue avant `from`. Les interruptions du journal (perte OPC UA, arrêt de l'API,
+        /// <br/>échantillons perdus) ne sont pas comblées : la valeur y est inconnue (qualité `Gap`, valeur null) jusqu'au prochain échantillon.
+        /// <br/>Sans `stepMs` : un point par changement d'état plus un point final à `to` (tracé en escalier, « step-after »).
+        /// <br/>Avec `stepMs` : un point tous les stepMs de `from` (inclus) à `to` (exclu).
+        /// <br/>Exemple : /api/acquisition/history?nodeId=ns=2;s=Temp&amp;amp;from=2026-12-01T00:00:00Z&amp;amp;to=2026-12-02T00:00:00Z&amp;amp;stepMs=60000
+        /// </summary>
+        /// <param name="nodeId">NodeId du nœud acquis.</param>
+        /// <param name="from">Début (UTC), par défaut `to` - 1 h.</param>
+        /// <param name="to">Fin (UTC), par défaut maintenant.</param>
+        /// <param name="stepMs">Pas d'échantillonnage en ms (optionnel).</param>
+        /// <param name="includeIrisOutages">Traiter aussi les coupures IRIS comme des trous. Par défaut non : pendant une coupure IRIS
+        /// <br/>    les échantillons sont gardés en mémoire puis écrits, seules les pertes effectives (source DataLoss) créent un trou.</param>
+        /// <returns>OK</returns>
+        /// <exception cref="GatewayApiException">A server side error occurred.</exception>
+        System.Threading.Tasks.Task<NodeHistoryDto> HistoryAsync(string nodeId, System.DateTime? from = null, System.DateTime? to = null, int? stepMs = null, bool? includeIrisOutages = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Journal des interruptions qui recoupent une période (UTC, 7 derniers jours par défaut) :
+        /// <br/>pertes OPC UA, coupures IRIS, arrêts de l'API, échantillons perdus. Début, fin (null si en cours), durée, source, cause.
+        /// </summary>
+        /// <param name="from">Début (UTC), par défaut `to` - 7 jours.</param>
+        /// <param name="to">Fin (UTC), par défaut maintenant.</param>
+        /// <param name="source">Filtre optionnel sur une ou plusieurs sources (OpcUa, Iris, Service, DataLoss).</param>
+        /// <returns>OK</returns>
+        /// <exception cref="GatewayApiException">A server side error occurred.</exception>
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<OutageDto>> OutagesAsync(System.DateTime? from = null, System.DateTime? to = null, System.Collections.Generic.IEnumerable<OutageSource>? source = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Interruptions en cours (connexion OPC UA ou IRIS perdue en ce moment).
+        /// </summary>
+        /// <returns>OK</returns>
+        /// <exception cref="GatewayApiException">A server side error occurred.</exception>
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<OutageDto>> ActiveOutagesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NSwag", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -583,6 +623,280 @@ namespace OpcUaGateway.Client
                         if (status_ == 200)
                         {
                             var objectResponse_ = await ReadObjectResponseAsync<System.Collections.Generic.IReadOnlyList<SampleDto>>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new GatewayApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            return objectResponse_.Object;
+                        }
+                        else
+                        {
+                            var responseData_ = response_.Content == null ? null : await ReadAsStringAsync(response_.Content, cancellationToken).ConfigureAwait(false);
+                            throw new GatewayApiException("The HTTP status code of the response was not expected (" + status_ + ").", status_, responseData_, headers_, null);
+                        }
+                    }
+                    finally
+                    {
+                        if (disposeResponse_)
+                            response_.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                if (disposeClient_)
+                    client_.Dispose();
+            }
+        }
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Historique décompressé d'un nœud entre deux dates (UTC), prêt pour un graphe.
+        /// <br/>L'acquisition en deadband n'enregistre que les changements significatifs : la valeur est maintenue jusqu'au changement suivant,
+        /// <br/>en partant de la dernière valeur connue avant `from`. Les interruptions du journal (perte OPC UA, arrêt de l'API,
+        /// <br/>échantillons perdus) ne sont pas comblées : la valeur y est inconnue (qualité `Gap`, valeur null) jusqu'au prochain échantillon.
+        /// <br/>Sans `stepMs` : un point par changement d'état plus un point final à `to` (tracé en escalier, « step-after »).
+        /// <br/>Avec `stepMs` : un point tous les stepMs de `from` (inclus) à `to` (exclu).
+        /// <br/>Exemple : /api/acquisition/history?nodeId=ns=2;s=Temp&amp;amp;from=2026-12-01T00:00:00Z&amp;amp;to=2026-12-02T00:00:00Z&amp;amp;stepMs=60000
+        /// </summary>
+        /// <param name="nodeId">NodeId du nœud acquis.</param>
+        /// <param name="from">Début (UTC), par défaut `to` - 1 h.</param>
+        /// <param name="to">Fin (UTC), par défaut maintenant.</param>
+        /// <param name="stepMs">Pas d'échantillonnage en ms (optionnel).</param>
+        /// <param name="includeIrisOutages">Traiter aussi les coupures IRIS comme des trous. Par défaut non : pendant une coupure IRIS
+        /// <br/>    les échantillons sont gardés en mémoire puis écrits, seules les pertes effectives (source DataLoss) créent un trou.</param>
+        /// <returns>OK</returns>
+        /// <exception cref="GatewayApiException">A server side error occurred.</exception>
+        public virtual async System.Threading.Tasks.Task<NodeHistoryDto> HistoryAsync(string nodeId, System.DateTime? from = null, System.DateTime? to = null, int? stepMs = null, bool? includeIrisOutages = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
+        {
+            if (nodeId == null)
+                throw new System.ArgumentNullException("nodeId");
+
+            var client_ = _httpClient;
+            var disposeClient_ = false;
+            try
+            {
+                using (var request_ = new System.Net.Http.HttpRequestMessage())
+                {
+                    request_.Method = new System.Net.Http.HttpMethod("GET");
+                    request_.Headers.Accept.Add(System.Net.Http.Headers.MediaTypeWithQualityHeaderValue.Parse("application/json"));
+
+                    var urlBuilder_ = new System.Text.StringBuilder();
+                
+                    // Operation Path: "api/acquisition/history"
+                    urlBuilder_.Append("api/acquisition/history");
+                    urlBuilder_.Append('?');
+                    urlBuilder_.Append(System.Uri.EscapeDataString("nodeId")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(nodeId, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    if (from != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("from")).Append('=').Append(System.Uri.EscapeDataString(from.Value.ToString("s", System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
+                    if (to != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("to")).Append('=').Append(System.Uri.EscapeDataString(to.Value.ToString("s", System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
+                    if (stepMs != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("stepMs")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(stepMs, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
+                    if (includeIrisOutages != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("includeIrisOutages")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(includeIrisOutages, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
+                    urlBuilder_.Length--;
+
+                    PrepareRequest(client_, request_, urlBuilder_);
+
+                    var url_ = urlBuilder_.ToString();
+                    request_.RequestUri = new System.Uri(url_, System.UriKind.RelativeOrAbsolute);
+
+                    PrepareRequest(client_, request_, url_);
+
+                    var response_ = await client_.SendAsync(request_, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                    var disposeResponse_ = true;
+                    try
+                    {
+                        var headers_ = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IEnumerable<string>>();
+                        foreach (var item_ in response_.Headers)
+                            headers_[item_.Key] = item_.Value;
+                        if (response_.Content != null && response_.Content.Headers != null)
+                        {
+                            foreach (var item_ in response_.Content.Headers)
+                                headers_[item_.Key] = item_.Value;
+                        }
+
+                        ProcessResponse(client_, response_);
+
+                        var status_ = (int)response_.StatusCode;
+                        if (status_ == 200)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<NodeHistoryDto>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new GatewayApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            return objectResponse_.Object;
+                        }
+                        else
+                        {
+                            var responseData_ = response_.Content == null ? null : await ReadAsStringAsync(response_.Content, cancellationToken).ConfigureAwait(false);
+                            throw new GatewayApiException("The HTTP status code of the response was not expected (" + status_ + ").", status_, responseData_, headers_, null);
+                        }
+                    }
+                    finally
+                    {
+                        if (disposeResponse_)
+                            response_.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                if (disposeClient_)
+                    client_.Dispose();
+            }
+        }
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Journal des interruptions qui recoupent une période (UTC, 7 derniers jours par défaut) :
+        /// <br/>pertes OPC UA, coupures IRIS, arrêts de l'API, échantillons perdus. Début, fin (null si en cours), durée, source, cause.
+        /// </summary>
+        /// <param name="from">Début (UTC), par défaut `to` - 7 jours.</param>
+        /// <param name="to">Fin (UTC), par défaut maintenant.</param>
+        /// <param name="source">Filtre optionnel sur une ou plusieurs sources (OpcUa, Iris, Service, DataLoss).</param>
+        /// <returns>OK</returns>
+        /// <exception cref="GatewayApiException">A server side error occurred.</exception>
+        public virtual async System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<OutageDto>> OutagesAsync(System.DateTime? from = null, System.DateTime? to = null, System.Collections.Generic.IEnumerable<OutageSource>? source = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
+        {
+            var client_ = _httpClient;
+            var disposeClient_ = false;
+            try
+            {
+                using (var request_ = new System.Net.Http.HttpRequestMessage())
+                {
+                    request_.Method = new System.Net.Http.HttpMethod("GET");
+                    request_.Headers.Accept.Add(System.Net.Http.Headers.MediaTypeWithQualityHeaderValue.Parse("application/json"));
+
+                    var urlBuilder_ = new System.Text.StringBuilder();
+                
+                    // Operation Path: "api/acquisition/outages"
+                    urlBuilder_.Append("api/acquisition/outages");
+                    urlBuilder_.Append('?');
+                    if (from != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("from")).Append('=').Append(System.Uri.EscapeDataString(from.Value.ToString("s", System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
+                    if (to != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("to")).Append('=').Append(System.Uri.EscapeDataString(to.Value.ToString("s", System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
+                    if (source != null)
+                    {
+                            foreach (var item_ in source) { urlBuilder_.Append(System.Uri.EscapeDataString("source")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(item_, System.Globalization.CultureInfo.InvariantCulture))).Append('&'); }
+                    }
+                    urlBuilder_.Length--;
+
+                    PrepareRequest(client_, request_, urlBuilder_);
+
+                    var url_ = urlBuilder_.ToString();
+                    request_.RequestUri = new System.Uri(url_, System.UriKind.RelativeOrAbsolute);
+
+                    PrepareRequest(client_, request_, url_);
+
+                    var response_ = await client_.SendAsync(request_, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                    var disposeResponse_ = true;
+                    try
+                    {
+                        var headers_ = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IEnumerable<string>>();
+                        foreach (var item_ in response_.Headers)
+                            headers_[item_.Key] = item_.Value;
+                        if (response_.Content != null && response_.Content.Headers != null)
+                        {
+                            foreach (var item_ in response_.Content.Headers)
+                                headers_[item_.Key] = item_.Value;
+                        }
+
+                        ProcessResponse(client_, response_);
+
+                        var status_ = (int)response_.StatusCode;
+                        if (status_ == 200)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<System.Collections.Generic.IReadOnlyList<OutageDto>>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new GatewayApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            return objectResponse_.Object;
+                        }
+                        else
+                        {
+                            var responseData_ = response_.Content == null ? null : await ReadAsStringAsync(response_.Content, cancellationToken).ConfigureAwait(false);
+                            throw new GatewayApiException("The HTTP status code of the response was not expected (" + status_ + ").", status_, responseData_, headers_, null);
+                        }
+                    }
+                    finally
+                    {
+                        if (disposeResponse_)
+                            response_.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                if (disposeClient_)
+                    client_.Dispose();
+            }
+        }
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Interruptions en cours (connexion OPC UA ou IRIS perdue en ce moment).
+        /// </summary>
+        /// <returns>OK</returns>
+        /// <exception cref="GatewayApiException">A server side error occurred.</exception>
+        public virtual async System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<OutageDto>> ActiveOutagesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
+        {
+            var client_ = _httpClient;
+            var disposeClient_ = false;
+            try
+            {
+                using (var request_ = new System.Net.Http.HttpRequestMessage())
+                {
+                    request_.Method = new System.Net.Http.HttpMethod("GET");
+                    request_.Headers.Accept.Add(System.Net.Http.Headers.MediaTypeWithQualityHeaderValue.Parse("application/json"));
+
+                    var urlBuilder_ = new System.Text.StringBuilder();
+                
+                    // Operation Path: "api/acquisition/outages/active"
+                    urlBuilder_.Append("api/acquisition/outages/active");
+
+                    PrepareRequest(client_, request_, urlBuilder_);
+
+                    var url_ = urlBuilder_.ToString();
+                    request_.RequestUri = new System.Uri(url_, System.UriKind.RelativeOrAbsolute);
+
+                    PrepareRequest(client_, request_, url_);
+
+                    var response_ = await client_.SendAsync(request_, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                    var disposeResponse_ = true;
+                    try
+                    {
+                        var headers_ = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IEnumerable<string>>();
+                        foreach (var item_ in response_.Headers)
+                            headers_[item_.Key] = item_.Value;
+                        if (response_.Content != null && response_.Content.Headers != null)
+                        {
+                            foreach (var item_ in response_.Content.Headers)
+                                headers_[item_.Key] = item_.Value;
+                        }
+
+                        ProcessResponse(client_, response_);
+
+                        var status_ = (int)response_.StatusCode;
+                        if (status_ == 200)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<System.Collections.Generic.IReadOnlyList<OutageDto>>(response_, headers_, cancellationToken).ConfigureAwait(false);
                             if (objectResponse_.Object == null)
                             {
                                 throw new GatewayApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);

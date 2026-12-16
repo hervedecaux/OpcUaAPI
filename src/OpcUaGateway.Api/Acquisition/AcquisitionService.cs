@@ -21,6 +21,7 @@ public sealed class AcquisitionService : BackgroundService
     private readonly ISampleStore _store;
     private readonly AcquisitionOptions _options;
     private readonly ILogger<AcquisitionService> _logger;
+    private readonly OutageJournal _journal;
     private readonly Channel<Sample> _buffer;
     private readonly SemaphoreSlim _subscriptionLock = new(1, 1);
     private readonly ConcurrentDictionary<string, NodeState> _nodes = new(StringComparer.Ordinal);
@@ -37,8 +38,9 @@ public sealed class AcquisitionService : BackgroundService
     private bool _storeReady;
     private int _pendingBatch;
 
-    public AcquisitionService(OpcUaSessionManager sessions, ISampleStore store, IOptions<AcquisitionOptions> options, ILogger<AcquisitionService> logger)
+    public AcquisitionService(OpcUaSessionManager sessions, ISampleStore store, IOptions<AcquisitionOptions> options, OutageJournal journal, ILogger<AcquisitionService> logger)
     {
+        _journal = journal;
         _sessions = sessions;
         _store = store;
         _options = options.Value;
@@ -49,7 +51,12 @@ public sealed class AcquisitionService : BackgroundService
                 FullMode = BoundedChannelFullMode.DropOldest,
                 SingleReader = true,
             },
-            _ => Interlocked.Increment(ref _dropped));
+            lost =>
+            {
+                // Échantillon le plus ancien écrasé (tampon plein) : journalisé comme perte de données.
+                Interlocked.Increment(ref _dropped);
+                journal.ReportSampleLost(lost.SourceTime);
+            });
     }
 
     private sealed class NodeState(AcquisitionNode node)
@@ -226,12 +233,15 @@ public sealed class AcquisitionService : BackgroundService
                 }
                 _storeReady = true;
                 _lastError = null;
+                _journal.ReportUp(OutageSource.Iris, "Base accessible");
+                _journal.MarkStoreReady();
                 _logger.LogInformation("Acquisition : base prête, {Count} nœud(s) à monitorer.", _nodes.Count);
                 return;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _lastError = $"Base de données : {ex.Message}";
+                _journal.ReportDown(OutageSource.Iris, $"Connexion à la base : {ex.Message}");
                 _logger.LogError("Acquisition : base indisponible ({Message}), nouvel essai dans {Delay}.", ex.Message, delay);
                 await Task.Delay(delay, ct);
                 delay = TimeSpan.FromSeconds(Math.Min(60, delay.TotalSeconds * 2));
@@ -466,15 +476,27 @@ public sealed class AcquisitionService : BackgroundService
                 batch.Clear();
                 Volatile.Write(ref _pendingBatch, 0);
                 retryDelay = TimeSpan.FromSeconds(1);
+                _journal.ReportUp(OutageSource.Iris, "Écriture des échantillons rétablie");
+                _journal.FlushSampleLoss("tampon mémoire plein pendant l'indisponibilité de la base");
             }
             catch (Exception ex)
             {
                 // Le lot est conservé et réessayé ; pendant ce temps le tampon continue de se remplir.
                 _lastError = $"Écriture IRIS : {ex.Message}";
+                _journal.ReportDown(OutageSource.Iris, $"Écriture des échantillons : {ex.Message}");
                 _logger.LogError("Acquisition : échec d'écriture de {Count} échantillon(s) ({Message}), nouvel essai dans {Delay}.", batch.Count, ex.Message, retryDelay);
                 if (stoppingToken.IsCancellationRequested && reader.Completion.IsCompleted)
                 {
                     _logger.LogError("Arrêt : {Count} échantillon(s) non enregistré(s) perdus.", batch.Count + reader.Count);
+                    foreach (var lost in batch)
+                    {
+                        _journal.ReportSampleLost(lost.SourceTime);
+                    }
+                    while (reader.TryRead(out var lost))
+                    {
+                        _journal.ReportSampleLost(lost.SourceTime);
+                    }
+                    _journal.FlushSampleLoss("arrêt de l'API avec la base indisponible");
                     return;
                 }
                 await Task.Delay(retryDelay, CancellationToken.None);

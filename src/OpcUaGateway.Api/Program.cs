@@ -18,6 +18,17 @@ var generatingOpenApi = Assembly.GetEntryAssembly()?.GetName().Name == "GetDocum
 builder.Services.Configure<OpcUaOptions>(builder.Configuration.GetSection(OpcUaOptions.SectionName));
 builder.Services.Configure<ApiSecurityOptions>(builder.Configuration.GetSection(ApiSecurityOptions.SectionName));
 
+// Journal des interruptions (OPC UA, IRIS, arrêt de l'API, pertes d'échantillons), persisté dans IRIS.
+// Enregistré avant les autres services de fond : il est arrêté après eux et peut donc enregistrer leurs dernières interruptions.
+builder.Services.AddSingleton<IrisSampleStore>();
+builder.Services.AddSingleton<ISampleStore>(sp => sp.GetRequiredService<IrisSampleStore>());
+builder.Services.AddSingleton<IOutageStore>(sp => sp.GetRequiredService<IrisSampleStore>());
+builder.Services.AddSingleton<OutageJournal>();
+if (!generatingOpenApi)
+{
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<OutageJournal>());
+}
+
 // OPC UA : une session partagée (singleton), ouverte au démarrage, reconnexion automatique.
 builder.Services.AddSingleton<OpcUaTelemetry>();
 builder.Services.AddSingleton<OpcUaSessionManager>();
@@ -31,7 +42,6 @@ builder.Services.AddSingleton<OpcUaSubscriptionService>();
 
 // Acquisition : enregistrement des échantillons dans InterSystems IRIS.
 builder.Services.Configure<AcquisitionOptions>(builder.Configuration.GetSection(AcquisitionOptions.SectionName));
-builder.Services.AddSingleton<ISampleStore, IrisSampleStore>();
 builder.Services.AddSingleton<AcquisitionService>();
 if (!generatingOpenApi)
 {
