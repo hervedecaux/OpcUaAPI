@@ -21,9 +21,25 @@ public sealed class AcquisitionController(
     [HttpGet("status")]
     public ActionResult<AcquisitionStatusDto> Status() => acquisition.GetStatus();
 
-    /// <summary>Liste des nœuds monitorés.</summary>
+    /// <summary>Liste des nœuds monitorés. <c>includeRemoved=true</c> ajoute les nœuds retirés (avec <c>removedUtc</c>), dont l'historique reste consultable.</summary>
+    /// <param name="includeRemoved">Inclure les nœuds retirés de l'acquisition.</param>
+    /// <param name="ct">Annulation.</param>
     [HttpGet("nodes")]
-    public ActionResult<IReadOnlyList<AcquisitionNode>> GetNodes() => Ok(acquisition.GetNodes());
+    public async Task<ActionResult<IReadOnlyList<AcquisitionNode>>> GetNodes([FromQuery] bool includeRemoved = false, CancellationToken ct = default)
+    {
+        if (!includeRemoved)
+        {
+            return Ok(acquisition.GetNodes());
+        }
+        try
+        {
+            return Ok(await store.GetNodesAsync(includeRemoved: true, ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new AcquisitionUnavailableException($"Lecture des nœuds impossible : {ex.Message}");
+        }
+    }
 
     /// <summary>
     /// Ajoute un nœud à monitorer, ou met à jour ses paramètres (clé : nodeId). Pris en compte immédiatement.
@@ -55,12 +71,55 @@ public sealed class AcquisitionController(
         return Ok(result);
     }
 
-    /// <summary>Arrête le monitoring d'un nœud. Les échantillons déjà enregistrés sont conservés.</summary>
+    /// <summary>
+    /// Retire un nœud de l'acquisition. Suppression logique : le nœud reste en base avec <c>removedUtc</c>, ses échantillons
+    /// restent consultables (samples, history) et un PUT du même nodeId le réactive avec la même clé.
+    /// Un échantillon BadOutOfService marque l'arrêt, pour que l'historique décompressé ne prolonge pas la dernière valeur.
+    /// <c>purge=true</c> supprime définitivement le nœud ET ses échantillons.
+    /// </summary>
+    /// <param name="nodeId">NodeId du nœud.</param>
+    /// <param name="purge">Supprimer aussi les échantillons (irréversible).</param>
+    /// <param name="ct">Annulation.</param>
     [HttpDelete("nodes")]
     [ProducesResponseType(HttpStatus.Status204NoContent)]
     [ProducesResponseType(HttpStatus.Status404NotFound)]
-    public async Task<IActionResult> Delete([FromQuery] string nodeId, CancellationToken ct)
-        => await acquisition.RemoveNodeAsync(nodeId, ct) ? NoContent() : NotFound();
+    public async Task<IActionResult> Delete([FromQuery] string nodeId, [FromQuery] bool purge = false, CancellationToken ct = default)
+        => await acquisition.RemoveNodeAsync(nodeId, purge, ct) ? NoContent() : NotFound();
+
+    /// <summary>
+    /// Échantillons orphelins : leur clé ne correspond plus à aucun nœud (nœuds supprimés physiquement par une version précédente).
+    /// Ils se rattachent à un nœud par POST /api/acquisition/orphans/{nodeKey}/attach?nodeId=...
+    /// </summary>
+    [HttpGet("orphans")]
+    public async Task<ActionResult<IReadOnlyList<OrphanSamplesDto>>> Orphans(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await store.GetOrphanSamplesAsync(ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new AcquisitionUnavailableException($"Recherche des échantillons orphelins impossible : {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Rattache les échantillons orphelins d'une ancienne clé à un nœud existant (actif, désactivé ou retiré).
+    /// Pour un nœud qui n'est plus acquis : le créer d'abord par PUT /api/acquisition/nodes avec enabled: false, puis le retirer.
+    /// Retourne le nombre d'échantillons rattachés.
+    /// </summary>
+    /// <param name="nodeKey">Ancienne clé (voir GET /api/acquisition/orphans).</param>
+    /// <param name="nodeId">NodeId du nœud auquel rattacher les échantillons.</param>
+    /// <param name="ct">Annulation.</param>
+    [HttpPost("orphans/{nodeKey:int}/attach")]
+    public async Task<ActionResult<long>> AttachOrphans(int nodeKey, [FromQuery] string nodeId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(nodeId))
+        {
+            return ValidationProblem("nodeId est obligatoire.");
+        }
+        return Ok(await store.ReattachOrphanSamplesAsync(nodeKey, nodeId.Trim(), ct));
+    }
 
     /// <summary>
     /// Export des échantillons d'un nœud sur une période (UTC). format=json (défaut) ou csv.

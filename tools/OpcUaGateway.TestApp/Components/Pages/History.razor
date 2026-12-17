@@ -82,6 +82,8 @@
 <ApiResultView Result="_result" ShowBody="false" />
 
 @code {
+    [SupplyParameterFromQuery(Name = "nodeId")] public string? NodeIdParameter { get; set; }
+
     private string _nodeId = string.Empty;
     private List<string> _knownNodes = [];
     private DateTime _from = DateTime.Now.AddHours(-1);
@@ -102,7 +104,8 @@
     {
         _nodeId = Session.Options.DefaultNodeIds.FirstOrDefault() ?? string.Empty;
         // Propose les nœuds acquis (si l'API d'acquisition répond).
-        var nodes = await Api.GetAsync("api/acquisition/nodes");
+        // Nœuds retirés compris : leur historique reste consultable.
+        var nodes = await Api.GetAsync("api/acquisition/nodes?includeRemoved=true");
         if (nodes.IsSuccess)
         {
             _knownNodes = nodes.Json.Items().Select(n => n.Str("nodeId")).Where(n => n.Length > 0).ToList();
@@ -110,6 +113,11 @@
             {
                 _nodeId = _knownNodes[0];
             }
+        }
+        if (!string.IsNullOrWhiteSpace(NodeIdParameter))
+        {
+            _nodeId = NodeIdParameter;
+            await Load();
         }
     }
 

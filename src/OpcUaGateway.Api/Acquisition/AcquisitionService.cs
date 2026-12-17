@@ -78,6 +78,7 @@ public sealed class AcquisitionService : BackgroundService
     public async Task<AcquisitionNode> AddOrUpdateNodeAsync(AcquisitionNode node, CancellationToken ct)
     {
         EnsureStoreReady();
+        var wasAcquiring = _nodes.TryGetValue(node.NodeId, out var previous) && previous.Node.Enabled;
         var saved = await _store.UpsertNodeAsync(node, ct);
         var state = _nodes.AddOrUpdate(saved.NodeId, _ => new NodeState(saved), (_, existing) => { existing.Node = saved; return existing; });
 
@@ -125,16 +126,29 @@ public sealed class AcquisitionService : BackgroundService
             }
         }
 
+        if (wasAcquiring && !saved.Enabled)
+        {
+            MarkOutOfService(state);
+        }
+
         _logger.LogInformation("Acquisition : nœud {NodeId} enregistré (échantillonnage {Interval} ms, deadband {Type} {Value}, actif : {Enabled}).",
             saved.NodeId, saved.SamplingIntervalMs, saved.DeadbandType, saved.DeadbandValue, saved.Enabled);
         return saved;
     }
 
-    public async Task<bool> RemoveNodeAsync(string nodeId, CancellationToken ct)
+    /// <summary>
+    /// Retire un nœud de l'acquisition. Par défaut suppression logique : le nœud et son historique restent en base
+    /// (consultables par NodeId, réactivables par PUT). <paramref name="purge"/> supprime aussi ses échantillons.
+    /// </summary>
+    public async Task<bool> RemoveNodeAsync(string nodeId, bool purge, CancellationToken ct)
     {
         EnsureStoreReady();
-        var deleted = await _store.DeleteNodeAsync(nodeId, ct);
-        if (_nodes.TryRemove(nodeId, out var state) && state.Item is not null)
+        var deleted = await _store.RemoveNodeAsync(nodeId, purge, ct);
+        if (_nodes.TryRemove(nodeId, out var state) && !purge && state.Node.Enabled)
+        {
+            MarkOutOfService(state);
+        }
+        if (state?.Item is not null)
         {
             await _subscriptionLock.WaitAsync(ct);
             try
@@ -242,7 +256,7 @@ public sealed class AcquisitionService : BackgroundService
             try
             {
                 await _store.EnsureSchemaAsync(ct);
-                foreach (var node in await _store.GetNodesAsync(ct))
+                foreach (var node in await _store.GetNodesAsync(includeRemoved: false, ct))
                 {
                     _nodes[node.NodeId] = new NodeState(node);
                 }
@@ -436,6 +450,28 @@ public sealed class AcquisitionService : BackgroundService
             }
         }
         _buffer.Writer.TryWrite(sample);
+    }
+
+    /// <summary>
+    /// Fin d'acquisition d'un nœud (retrait ou désactivation) : enregistre la dernière valeur retenue puis un échantillon
+    /// BadOutOfService. L'historique décompressé ne prolonge donc pas la dernière valeur au-delà de l'arrêt
+    /// (qualité Bad jusqu'à une éventuelle réactivation, qui enregistre la valeur courante).
+    /// </summary>
+    private void MarkOutOfService(NodeState state)
+    {
+        Sample? pending;
+        lock (state.Gate)
+        {
+            pending = state.Pending;
+            state.Pending = null;
+            state.LastWrittenUtc = null;
+        }
+        if (pending is not null)
+        {
+            _buffer.Writer.TryWrite(pending);
+        }
+        var now = DateTime.UtcNow;
+        _buffer.Writer.TryWrite(new Sample(state.Node.NodeKey, now, now, null, null, StatusCodes.BadOutOfService, false));
     }
 
     /// <summary>Tolérance sur la période (gigue de publication du serveur).</summary>

@@ -39,7 +39,18 @@ public sealed record AcquisitionNode
 
     /// <summary>Acquisition active pour ce nœud.</summary>
     public bool Enabled { get; init; } = true;
+
+    /// <summary>Date de retrait de l'acquisition (null si le nœud est dans la liste). Renseignée par l'API, ignorée en écriture :
+    /// un nœud retiré garde sa clé et son historique, et le ré-ajouter (PUT) le réactive avec la même clé.</summary>
+    public DateTime? RemovedUtc { get; init; }
 }
+
+/// <summary>Échantillons orphelins : leur NodeKey ne correspond plus à aucun nœud (nœud supprimé physiquement).</summary>
+/// <param name="NodeKey">Ancienne clé du nœud.</param>
+/// <param name="SampleCount">Nombre d'échantillons.</param>
+/// <param name="FirstSourceTime">Premier horodatage.</param>
+/// <param name="LastSourceTime">Dernier horodatage.</param>
+public sealed record OrphanSamplesDto(int NodeKey, long SampleCount, DateTime FirstSourceTime, DateTime LastSourceTime);
 
 /// <summary>Échantillon renvoyé par l'API d'export.</summary>
 public sealed record SampleDto(

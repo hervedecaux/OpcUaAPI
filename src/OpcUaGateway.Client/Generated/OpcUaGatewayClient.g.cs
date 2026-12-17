@@ -43,11 +43,12 @@ namespace OpcUaGateway.Client
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <summary>
-        /// Liste des nœuds monitorés.
+        /// Liste des nœuds monitorés. `includeRemoved=true` ajoute les nœuds retirés (avec `removedUtc`), dont l'historique reste consultable.
         /// </summary>
+        /// <param name="includeRemoved">Inclure les nœuds retirés de l'acquisition.</param>
         /// <returns>OK</returns>
         /// <exception cref="GatewayApiException">A server side error occurred.</exception>
-        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<AcquisitionNode>> GetNodesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<AcquisitionNode>> GetNodesAsync(bool? includeRemoved = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <summary>
@@ -60,11 +61,16 @@ namespace OpcUaGateway.Client
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <summary>
-        /// Arrête le monitoring d'un nœud. Les échantillons déjà enregistrés sont conservés.
+        /// Retire un nœud de l'acquisition. Suppression logique : le nœud reste en base avec `removedUtc`, ses échantillons
+        /// <br/>restent consultables (samples, history) et un PUT du même nodeId le réactive avec la même clé.
+        /// <br/>Un échantillon BadOutOfService marque l'arrêt, pour que l'historique décompressé ne prolonge pas la dernière valeur.
+        /// <br/>`purge=true` supprime définitivement le nœud ET ses échantillons.
         /// </summary>
+        /// <param name="nodeId">NodeId du nœud.</param>
+        /// <param name="purge">Supprimer aussi les échantillons (irréversible).</param>
         /// <returns>No Content</returns>
         /// <exception cref="GatewayApiException">A server side error occurred.</exception>
-        System.Threading.Tasks.Task DeleteAsync(string nodeId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
+        System.Threading.Tasks.Task DeleteAsync(string nodeId, bool? purge = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <summary>
@@ -73,6 +79,27 @@ namespace OpcUaGateway.Client
         /// <returns>OK</returns>
         /// <exception cref="GatewayApiException">A server side error occurred.</exception>
         System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<AcquisitionNode>> UpsertManyAsync(System.Collections.Generic.IEnumerable<AcquisitionNode> body, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Échantillons orphelins : leur clé ne correspond plus à aucun nœud (nœuds supprimés physiquement par une version précédente).
+        /// <br/>Ils se rattachent à un nœud par POST /api/acquisition/orphans/{nodeKey}/attach?nodeId=...
+        /// </summary>
+        /// <returns>OK</returns>
+        /// <exception cref="GatewayApiException">A server side error occurred.</exception>
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<OrphanSamplesDto>> OrphansAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Rattache les échantillons orphelins d'une ancienne clé à un nœud existant (actif, désactivé ou retiré).
+        /// <br/>Pour un nœud qui n'est plus acquis : le créer d'abord par PUT /api/acquisition/nodes avec enabled: false, puis le retirer.
+        /// <br/>Retourne le nombre d'échantillons rattachés.
+        /// </summary>
+        /// <param name="nodeKey">Ancienne clé (voir GET /api/acquisition/orphans).</param>
+        /// <param name="nodeId">NodeId du nœud auquel rattacher les échantillons.</param>
+        /// <returns>OK</returns>
+        /// <exception cref="GatewayApiException">A server side error occurred.</exception>
+        System.Threading.Tasks.Task<long> AttachOrphansAsync(int nodeKey, string nodeId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <summary>
@@ -233,11 +260,12 @@ namespace OpcUaGateway.Client
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <summary>
-        /// Liste des nœuds monitorés.
+        /// Liste des nœuds monitorés. `includeRemoved=true` ajoute les nœuds retirés (avec `removedUtc`), dont l'historique reste consultable.
         /// </summary>
+        /// <param name="includeRemoved">Inclure les nœuds retirés de l'acquisition.</param>
         /// <returns>OK</returns>
         /// <exception cref="GatewayApiException">A server side error occurred.</exception>
-        public virtual async System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<AcquisitionNode>> GetNodesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
+        public virtual async System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<AcquisitionNode>> GetNodesAsync(bool? includeRemoved = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
         {
             var client_ = _httpClient;
             var disposeClient_ = false;
@@ -252,6 +280,12 @@ namespace OpcUaGateway.Client
                 
                     // Operation Path: "api/acquisition/nodes"
                     urlBuilder_.Append("api/acquisition/nodes");
+                    urlBuilder_.Append('?');
+                    if (includeRemoved != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("includeRemoved")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(includeRemoved, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
+                    urlBuilder_.Length--;
 
                     PrepareRequest(client_, request_, urlBuilder_);
 
@@ -389,11 +423,16 @@ namespace OpcUaGateway.Client
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <summary>
-        /// Arrête le monitoring d'un nœud. Les échantillons déjà enregistrés sont conservés.
+        /// Retire un nœud de l'acquisition. Suppression logique : le nœud reste en base avec `removedUtc`, ses échantillons
+        /// <br/>restent consultables (samples, history) et un PUT du même nodeId le réactive avec la même clé.
+        /// <br/>Un échantillon BadOutOfService marque l'arrêt, pour que l'historique décompressé ne prolonge pas la dernière valeur.
+        /// <br/>`purge=true` supprime définitivement le nœud ET ses échantillons.
         /// </summary>
+        /// <param name="nodeId">NodeId du nœud.</param>
+        /// <param name="purge">Supprimer aussi les échantillons (irréversible).</param>
         /// <returns>No Content</returns>
         /// <exception cref="GatewayApiException">A server side error occurred.</exception>
-        public virtual async System.Threading.Tasks.Task DeleteAsync(string nodeId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
+        public virtual async System.Threading.Tasks.Task DeleteAsync(string nodeId, bool? purge = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
         {
             if (nodeId == null)
                 throw new System.ArgumentNullException("nodeId");
@@ -412,6 +451,10 @@ namespace OpcUaGateway.Client
                     urlBuilder_.Append("api/acquisition/nodes");
                     urlBuilder_.Append('?');
                     urlBuilder_.Append(System.Uri.EscapeDataString("nodeId")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(nodeId, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    if (purge != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("purge")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(purge, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
                     urlBuilder_.Length--;
 
                     PrepareRequest(client_, request_, urlBuilder_);
@@ -526,6 +569,171 @@ namespace OpcUaGateway.Client
                         if (status_ == 200)
                         {
                             var objectResponse_ = await ReadObjectResponseAsync<System.Collections.Generic.IReadOnlyList<AcquisitionNode>>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new GatewayApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            return objectResponse_.Object;
+                        }
+                        else
+                        {
+                            var responseData_ = response_.Content == null ? null : await ReadAsStringAsync(response_.Content, cancellationToken).ConfigureAwait(false);
+                            throw new GatewayApiException("The HTTP status code of the response was not expected (" + status_ + ").", status_, responseData_, headers_, null);
+                        }
+                    }
+                    finally
+                    {
+                        if (disposeResponse_)
+                            response_.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                if (disposeClient_)
+                    client_.Dispose();
+            }
+        }
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Échantillons orphelins : leur clé ne correspond plus à aucun nœud (nœuds supprimés physiquement par une version précédente).
+        /// <br/>Ils se rattachent à un nœud par POST /api/acquisition/orphans/{nodeKey}/attach?nodeId=...
+        /// </summary>
+        /// <returns>OK</returns>
+        /// <exception cref="GatewayApiException">A server side error occurred.</exception>
+        public virtual async System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<OrphanSamplesDto>> OrphansAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
+        {
+            var client_ = _httpClient;
+            var disposeClient_ = false;
+            try
+            {
+                using (var request_ = new System.Net.Http.HttpRequestMessage())
+                {
+                    request_.Method = new System.Net.Http.HttpMethod("GET");
+                    request_.Headers.Accept.Add(System.Net.Http.Headers.MediaTypeWithQualityHeaderValue.Parse("application/json"));
+
+                    var urlBuilder_ = new System.Text.StringBuilder();
+                
+                    // Operation Path: "api/acquisition/orphans"
+                    urlBuilder_.Append("api/acquisition/orphans");
+
+                    PrepareRequest(client_, request_, urlBuilder_);
+
+                    var url_ = urlBuilder_.ToString();
+                    request_.RequestUri = new System.Uri(url_, System.UriKind.RelativeOrAbsolute);
+
+                    PrepareRequest(client_, request_, url_);
+
+                    var response_ = await client_.SendAsync(request_, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                    var disposeResponse_ = true;
+                    try
+                    {
+                        var headers_ = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IEnumerable<string>>();
+                        foreach (var item_ in response_.Headers)
+                            headers_[item_.Key] = item_.Value;
+                        if (response_.Content != null && response_.Content.Headers != null)
+                        {
+                            foreach (var item_ in response_.Content.Headers)
+                                headers_[item_.Key] = item_.Value;
+                        }
+
+                        ProcessResponse(client_, response_);
+
+                        var status_ = (int)response_.StatusCode;
+                        if (status_ == 200)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<System.Collections.Generic.IReadOnlyList<OrphanSamplesDto>>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new GatewayApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            return objectResponse_.Object;
+                        }
+                        else
+                        {
+                            var responseData_ = response_.Content == null ? null : await ReadAsStringAsync(response_.Content, cancellationToken).ConfigureAwait(false);
+                            throw new GatewayApiException("The HTTP status code of the response was not expected (" + status_ + ").", status_, responseData_, headers_, null);
+                        }
+                    }
+                    finally
+                    {
+                        if (disposeResponse_)
+                            response_.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                if (disposeClient_)
+                    client_.Dispose();
+            }
+        }
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Rattache les échantillons orphelins d'une ancienne clé à un nœud existant (actif, désactivé ou retiré).
+        /// <br/>Pour un nœud qui n'est plus acquis : le créer d'abord par PUT /api/acquisition/nodes avec enabled: false, puis le retirer.
+        /// <br/>Retourne le nombre d'échantillons rattachés.
+        /// </summary>
+        /// <param name="nodeKey">Ancienne clé (voir GET /api/acquisition/orphans).</param>
+        /// <param name="nodeId">NodeId du nœud auquel rattacher les échantillons.</param>
+        /// <returns>OK</returns>
+        /// <exception cref="GatewayApiException">A server side error occurred.</exception>
+        public virtual async System.Threading.Tasks.Task<long> AttachOrphansAsync(int nodeKey, string nodeId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
+        {
+            if (nodeKey == null)
+                throw new System.ArgumentNullException("nodeKey");
+
+            if (nodeId == null)
+                throw new System.ArgumentNullException("nodeId");
+
+            var client_ = _httpClient;
+            var disposeClient_ = false;
+            try
+            {
+                using (var request_ = new System.Net.Http.HttpRequestMessage())
+                {
+                    request_.Content = new System.Net.Http.StringContent(string.Empty, System.Text.Encoding.UTF8, "application/json");
+                    request_.Method = new System.Net.Http.HttpMethod("POST");
+                    request_.Headers.Accept.Add(System.Net.Http.Headers.MediaTypeWithQualityHeaderValue.Parse("application/json"));
+
+                    var urlBuilder_ = new System.Text.StringBuilder();
+                
+                    // Operation Path: "api/acquisition/orphans/{nodeKey}/attach"
+                    urlBuilder_.Append("api/acquisition/orphans/");
+                    urlBuilder_.Append(System.Uri.EscapeDataString(ConvertToString(nodeKey, System.Globalization.CultureInfo.InvariantCulture)));
+                    urlBuilder_.Append("/attach");
+                    urlBuilder_.Append('?');
+                    urlBuilder_.Append(System.Uri.EscapeDataString("nodeId")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(nodeId, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    urlBuilder_.Length--;
+
+                    PrepareRequest(client_, request_, urlBuilder_);
+
+                    var url_ = urlBuilder_.ToString();
+                    request_.RequestUri = new System.Uri(url_, System.UriKind.RelativeOrAbsolute);
+
+                    PrepareRequest(client_, request_, url_);
+
+                    var response_ = await client_.SendAsync(request_, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                    var disposeResponse_ = true;
+                    try
+                    {
+                        var headers_ = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IEnumerable<string>>();
+                        foreach (var item_ in response_.Headers)
+                            headers_[item_.Key] = item_.Value;
+                        if (response_.Content != null && response_.Content.Headers != null)
+                        {
+                            foreach (var item_ in response_.Content.Headers)
+                                headers_[item_.Key] = item_.Value;
+                        }
+
+                        ProcessResponse(client_, response_);
+
+                        var status_ = (int)response_.StatusCode;
+                        if (status_ == 200)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<long>(response_, headers_, cancellationToken).ConfigureAwait(false);
                             if (objectResponse_.Object == null)
                             {
                                 throw new GatewayApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);

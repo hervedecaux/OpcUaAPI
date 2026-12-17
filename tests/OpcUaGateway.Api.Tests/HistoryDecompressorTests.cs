@@ -98,6 +98,17 @@ public class HistoryDecompressorTests
     }
 
     [Fact]
+    public void Removal_marker_stops_the_hold()
+    {
+        // Nœud retiré à 30 min (échantillon BadOutOfService), réactivé à 50 min.
+        var removed = new SampleDto("n", At(30), At(30), null, null, "BadOutOfService", false);
+        var segments = HistoryDecompressor.BuildSegments(Good(-5, 1), [removed, Good(50, 2)], [], At(0), At(60));
+
+        Assert.Equal([HistoryQuality.Good, HistoryQuality.Bad, HistoryQuality.Good], segments.Select(s => s.Quality));
+        Assert.Null(segments[1].Value);
+    }
+
+    [Fact]
     public void Uncertain_sample_keeps_its_value()
     {
         var uncertain = new SampleDto("n", At(10), At(10), 3, null, "UncertainLastUsableValue", false);

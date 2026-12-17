@@ -32,8 +32,19 @@
         "tags": [
           "Acquisition"
         ],
-        "summary": "Liste des nœuds monitorés.",
+        "summary": "Liste des nœuds monitorés. `includeRemoved=true` ajoute les nœuds retirés (avec `removedUtc`), dont l'historique reste consultable.",
         "operationId": "Acquisition_GetNodes",
+        "parameters": [
+          {
+            "name": "includeRemoved",
+            "in": "query",
+            "description": "Inclure les nœuds retirés de l'acquisition.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -93,15 +104,25 @@
         "tags": [
           "Acquisition"
         ],
-        "summary": "Arrête le monitoring d'un nœud. Les échantillons déjà enregistrés sont conservés.",
+        "summary": "Retire un nœud de l'acquisition. Suppression logique : le nœud reste en base avec `removedUtc`, ses échantillons\nrestent consultables (samples, history) et un PUT du même nodeId le réactive avec la même clé.\nUn échantillon BadOutOfService marque l'arrêt, pour que l'historique décompressé ne prolonge pas la dernière valeur.\n`purge=true` supprime définitivement le nœud ET ses échantillons.",
         "operationId": "Acquisition_Delete",
         "parameters": [
           {
             "name": "nodeId",
             "in": "query",
+            "description": "NodeId du nœud.",
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "purge",
+            "in": "query",
+            "description": "Supprimer aussi les échantillons (irréversible).",
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           }
         ],
@@ -168,6 +189,73 @@
                   "items": {
                     "$ref": "#/components/schemas/AcquisitionNode"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisition/orphans": {
+      "get": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "Échantillons orphelins : leur clé ne correspond plus à aucun nœud (nœuds supprimés physiquement par une version précédente).\nIls se rattachent à un nœud par POST /api/acquisition/orphans/{nodeKey}/attach?nodeId=...",
+        "operationId": "Acquisition_Orphans",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrphanSamplesDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisition/orphans/{nodeKey}/attach": {
+      "post": {
+        "tags": [
+          "Acquisition"
+        ],
+        "summary": "Rattache les échantillons orphelins d'une ancienne clé à un nœud existant (actif, désactivé ou retiré).\nPour un nœud qui n'est plus acquis : le créer d'abord par PUT /api/acquisition/nodes avec enabled: false, puis le retirer.\nRetourne le nombre d'échantillons rattachés.",
+        "operationId": "Acquisition_AttachOrphans",
+        "parameters": [
+          {
+            "name": "nodeKey",
+            "in": "path",
+            "description": "Ancienne clé (voir GET /api/acquisition/orphans).",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "nodeId",
+            "in": "query",
+            "description": "NodeId du nœud auquel rattacher les échantillons.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64"
                 }
               }
             }
@@ -894,6 +982,12 @@
           "enabled": {
             "type": "boolean",
             "description": "Acquisition active pour ce nœud."
+          },
+          "removedUtc": {
+            "type": "string",
+            "description": "Date de retrait de l'acquisition (null si le nœud est dans la liste). Renseignée par l'API, ignorée en écriture :\n            un nœud retiré garde sa clé et son historique, et le ré-ajouter (PUT) le réactive avec la même clé.",
+            "format": "date-time",
+            "nullable": true
           }
         },
         "description": "Nœud à monitorer par le service d'acquisition (persisté dans la table AcqNode)."
@@ -1319,6 +1413,38 @@
           }
         },
         "description": "Valeur lue sur un nœud OPC UA."
+      },
+      "OrphanSamplesDto": {
+        "required": [
+          "nodeKey",
+          "sampleCount",
+          "firstSourceTime",
+          "lastSourceTime"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeKey": {
+            "type": "integer",
+            "description": "Ancienne clé du nœud.",
+            "format": "int32"
+          },
+          "sampleCount": {
+            "type": "integer",
+            "description": "Nombre d'échantillons.",
+            "format": "int64"
+          },
+          "firstSourceTime": {
+            "type": "string",
+            "description": "Premier horodatage.",
+            "format": "date-time"
+          },
+          "lastSourceTime": {
+            "type": "string",
+            "description": "Dernier horodatage.",
+            "format": "date-time"
+          }
+        },
+        "description": "Échantillons orphelins : leur NodeKey ne correspond plus à aucun nœud (nœud supprimé physiquement)."
       },
       "OutageDto": {
         "required": [

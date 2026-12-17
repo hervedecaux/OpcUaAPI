@@ -10,6 +10,7 @@
     <div class="row">
         <button @onclick="Status">GET /api/acquisition/status</button>
         <button class="secondary" @onclick="Nodes">GET /api/acquisition/nodes</button>
+        <label class="inline"><input type="checkbox" @bind="_includeRemoved" /> inclure les nœuds retirés (includeRemoved)</label>
     </div>
     @if (_status is { } s)
     {
@@ -24,18 +25,33 @@
     @if (_nodes.Count > 0)
     {
         <table class="grid">
-            <thead><tr><th>Clé</th><th>NodeId</th><th>Nom</th><th>Échantillonnage (ms)</th><th>Deadband</th><th>Actif</th><th></th></tr></thead>
+            <thead><tr><th>Clé</th><th>NodeId</th><th>Nom</th><th>Échantillonnage (ms)</th><th>Deadband</th><th>Actif</th><th>Retiré le</th><th></th></tr></thead>
             <tbody>
                 @foreach (var n in _nodes)
                 {
                     var id = n.Str("nodeId");
-                    <tr>
+                    var removed = HistoryPoint.ParseTime(n.Str("removedUtc"));
+                    <tr class="@(removed is null ? "" : "muted")">
                         <td>@n.Str("nodeKey")</td><td><code>@id</code></td><td>@n.Str("displayName")</td>
                         <td>@n.Str("samplingIntervalMs")</td><td>@n.Str("deadbandType") @n.Str("deadbandValue")</td><td>@n.Str("enabled")</td>
+                        <td>@removed?.ToLocalTime().ToString("G")</td>
                         <td>
-                            <button class="small secondary" @onclick="() => Edit(n)">Modifier</button>
+                            <button class="small secondary" @onclick="() => Edit(n)">@(removed is null ? "Modifier" : "Réactiver…")</button>
                             <button class="small secondary" @onclick="() => { _samplesNode = id; }">Échantillons</button>
-                            <button class="small danger" @onclick="() => Delete(id)">Supprimer</button>
+                            <a class="link" href="@($"historique?nodeId={Uri.EscapeDataString(id)}")">Historique</a>
+                            @if (removed is null)
+                            {
+                                <button class="small secondary" title="Arrête l'acquisition, garde le nœud et son historique" @onclick="() => Delete(id, false)">Retirer</button>
+                            }
+                            @if (_purgeArmed == id)
+                            {
+                                <button class="small danger" @onclick="() => Delete(id, true)">Confirmer la purge</button>
+                                <button class="small secondary" @onclick="() => _purgeArmed = null">Annuler</button>
+                            }
+                            else
+                            {
+                                <button class="small danger" title="Supprime le nœud ET ses échantillons (irréversible)" @onclick="() => _purgeArmed = id">Purger</button>
+                            }
                         </td>
                     </tr>
                 }
@@ -67,6 +83,39 @@
     <div class="row" style="margin-top:.75rem"><button class="secondary" @onclick="Batch">PUT batch</button></div>
     @if (_error is not null) { <div class="error">@_error</div> }
     <p class="hint">Ces routes modifient la configuration : clé lecture/écriture requise (403 sinon).</p>
+</section>
+
+<section class="card">
+    <h2>Échantillons orphelins (GET /api/acquisition/orphans)</h2>
+    <p class="hint">
+        Échantillons dont le nœud a été supprimé physiquement par une version précédente de l'API. Pour les rattacher à un nœud :
+        l'ajouter si besoin (PUT avec « actif » décoché), puis le choisir ci-dessous. Le nœud peut ensuite être retiré : l'historique reste consultable.
+    </p>
+    <div class="row">
+        <button class="secondary" @onclick="Orphans">Rechercher</button>
+    </div>
+    @if (_orphans is { Count: 0 }) { <p><span class="badge good">Aucun échantillon orphelin</span></p> }
+    @if (_orphans is { Count: > 0 })
+    {
+        <table class="grid">
+            <thead><tr><th>Ancienne clé</th><th>Échantillons</th><th>Du</th><th>Au</th><th>Rattacher au nœud</th></tr></thead>
+            <tbody>
+                @foreach (var o in _orphans)
+                {
+                    var key = o.Str("nodeKey");
+                    <tr>
+                        <td>@key</td><td>@o.Str("sampleCount")</td>
+                        <td>@HistoryPoint.ParseTime(o.Str("firstSourceTime"))?.ToLocalTime().ToString("G")</td>
+                        <td>@HistoryPoint.ParseTime(o.Str("lastSourceTime"))?.ToLocalTime().ToString("G")</td>
+                        <td>
+                            <input type="text" class="wide" placeholder="NodeId" @bind="_attachTo[key]" />
+                            <button class="small" @onclick="() => Attach(key)">POST attach</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
 </section>
 
 <section class="card">
@@ -122,6 +171,10 @@
     private List<JsonElement> _samples = [];
     private string? _csvHref;
     private ApiResult? _result;
+    private bool _includeRemoved;
+    private string? _purgeArmed;
+    private List<JsonElement>? _orphans;
+    private readonly Dictionary<string, string> _attachTo = [];
 
     protected override void OnInitialized()
     {
@@ -138,7 +191,7 @@
 
     private async Task Nodes()
     {
-        _result = await Api.GetAsync("api/acquisition/nodes");
+        _result = await Api.GetAsync("api/acquisition/nodes" + GatewayClient.Query(("includeRemoved", _includeRemoved ? "true" : null)));
         _nodes = _result.IsSuccess ? _result.Json.Items().ToList() : [];
     }
 
@@ -151,7 +204,7 @@
             SamplingIntervalMs = int.TryParse(n.Str("samplingIntervalMs"), out var si) ? si : 1000,
             DeadbandType = string.IsNullOrEmpty(n.Str("deadbandType")) ? "None" : n.Str("deadbandType"),
             DeadbandValue = double.TryParse(n.Str("deadbandValue"), System.Globalization.CultureInfo.InvariantCulture, out var dv) ? dv : 0,
-            Enabled = n.Bool("enabled"),
+            Enabled = n.Bool("enabled") || n.Str("removedUtc").Length > 0, // « Réactiver » : coché par défaut
         };
     }
 
@@ -187,16 +240,34 @@
         if (_result.IsSuccess) { await RefreshNodes(); }
     }
 
-    private async Task Delete(string nodeId)
+    private async Task Delete(string nodeId, bool purge)
     {
-        _result = await Api.DeleteAsync("api/acquisition/nodes" + GatewayClient.Query(("nodeId", nodeId)));
+        _purgeArmed = null;
+        _result = await Api.DeleteAsync("api/acquisition/nodes" + GatewayClient.Query(("nodeId", nodeId), ("purge", purge ? "true" : null)));
         if (_result.IsSuccess) { await RefreshNodes(); }
+    }
+
+    private async Task Orphans()
+    {
+        _result = await Api.GetAsync("api/acquisition/orphans");
+        _orphans = _result.IsSuccess ? _result.Json.Items().ToList() : null;
+        foreach (var o in _orphans ?? [])
+        {
+            _attachTo.TryAdd(o.Str("nodeKey"), string.Empty);
+        }
+    }
+
+    private async Task Attach(string nodeKey)
+    {
+        var nodeId = _attachTo.GetValueOrDefault(nodeKey)?.Trim();
+        _result = await Api.PostAsync($"api/acquisition/orphans/{nodeKey}/attach" + GatewayClient.Query(("nodeId", nodeId)), new { });
+        if (_result.IsSuccess) { await Orphans(); }
     }
 
     /// <summary>Recharge la liste sans masquer le résultat de l'opération précédente.</summary>
     private async Task RefreshNodes()
     {
-        var list = await Api.GetAsync("api/acquisition/nodes");
+        var list = await Api.GetAsync("api/acquisition/nodes" + GatewayClient.Query(("includeRemoved", _includeRemoved ? "true" : null)));
         _nodes = list.IsSuccess ? list.Json.Items().ToList() : _nodes;
     }
 

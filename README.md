@@ -371,7 +371,15 @@ PUT /api/acquisition/nodes
 
 - `deadbandType` : `None` (chaque changement), `Absolute` (seuil dans l'unité du tag) ou `Percent` (% de la plage EURange, si le tag la définit).
 - `enabled: false` suspend un nœud sans le supprimer. `PUT /api/acquisition/nodes/batch` accepte une liste.
-- `DELETE /api/acquisition/nodes?nodeId=...` arrête le monitoring ; l'historique est conservé.
+- `DELETE /api/acquisition/nodes?nodeId=...` retire le nœud de l'acquisition **sans le supprimer** : la ligne `AcqNode` est gardée
+  (`Enabled = 0`, `RemovedUtc` renseigné), ses échantillons restent consultables par NodeId (`samples`, `history`) et un
+  `PUT` du même NodeId le réactive avec la même clé. Un échantillon `BadOutOfService` est enregistré au retrait (et à la
+  désactivation par `enabled: false`) : l'historique décompressé ne prolonge pas la dernière valeur au-delà de l'arrêt.
+  `GET /api/acquisition/nodes?includeRemoved=true` liste aussi les nœuds retirés.
+- `DELETE /api/acquisition/nodes?nodeId=...&purge=true` supprime définitivement le nœud **et** ses échantillons.
+- Échantillons orphelins (nœuds supprimés physiquement par une version précédente) : `GET /api/acquisition/orphans` les liste
+  par ancienne clé, `POST /api/acquisition/orphans/{nodeKey}/attach?nodeId=...` les rattache à un nœud existant
+  (au besoin, le créer d'abord par `PUT` avec `enabled: false`).
 - `GET /api/acquisition/status` indique pour chaque nœud s'il est accepté par le serveur (`BadNodeIdUnknown` si le tag n'existe pas).
 - `samplingIntervalMs` est la période d'enregistrement : l'API n'écrit pas plus d'une valeur par période. Un serveur OPC UA
   peut en effet notifier plus souvent que la période demandée : Kepware transmet chaque nouvelle valeur lue sur l'équipement,
@@ -385,7 +393,8 @@ PUT /api/acquisition/nodes
 ```sql
 CREATE TABLE OpcUa.AcqNode (
     NodeKey INTEGER IDENTITY, NodeId VARCHAR(1024) COLLATE EXACT NOT NULL UNIQUE, DisplayName VARCHAR(256),
-    SamplingIntervalMs INTEGER, DeadbandType VARCHAR(16), DeadbandValue DOUBLE, Enabled BIT, CreatedUtc POSIXTIME)
+    SamplingIntervalMs INTEGER, DeadbandType VARCHAR(16), DeadbandValue DOUBLE, Enabled BIT, CreatedUtc POSIXTIME,
+    RemovedUtc POSIXTIME)          -- retrait de l'acquisition (colonne ajoutée automatiquement sur une base existante)
 
 CREATE TABLE OpcUa.Sample (
     NodeKey    INTEGER NOT NULL,     -- référence AcqNode.NodeKey

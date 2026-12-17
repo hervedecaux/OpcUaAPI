@@ -16,6 +16,7 @@ public sealed class OpcUaExceptionHandler(IProblemDetailsService problemDetails,
             OpcUaUnavailableException => (HttpStatus.Status503ServiceUnavailable, "Serveur OPC UA indisponible", null),
             OpcUaGateway.Api.Acquisition.AcquisitionUnavailableException => (HttpStatus.Status503ServiceUnavailable, "Acquisition indisponible", null),
             ArgumentException => (HttpStatus.Status400BadRequest, "Requête invalide", null),
+            KeyNotFoundException => (HttpStatus.Status404NotFound, "Introuvable", null),
             ServiceResultException sre => (MapStatus(sre.StatusCode), "Erreur OPC UA", OpcUaClientService.StatusCodeName(sre.StatusCode)),
             _ => (0, string.Empty, null),
         };
