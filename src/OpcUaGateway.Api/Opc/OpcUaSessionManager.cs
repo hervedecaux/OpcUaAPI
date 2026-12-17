@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using Opc.Ua;
 using Opc.Ua.Client;
 using Opc.Ua.Configuration;
+using OpcUaGateway.Api.Acquisition;
 using OpcUaGateway.Api.Options;
 
 namespace OpcUaGateway.Api.Opc;
@@ -15,6 +16,7 @@ public sealed class OpcUaSessionManager : IHostedService, IAsyncDisposable
     private readonly OpcUaOptions _options;
     private readonly ILogger<OpcUaSessionManager> _logger;
     private readonly ITelemetryContext _telemetry;
+    private readonly OutageJournal _journal;
     private readonly SemaphoreSlim _connectLock = new(1, 1);
     private readonly object _reconnectLock = new();
 
@@ -22,8 +24,9 @@ public sealed class OpcUaSessionManager : IHostedService, IAsyncDisposable
     private SessionReconnectHandler? _reconnectHandler;
     private ISession? _session;
 
-    public OpcUaSessionManager(IOptions<OpcUaOptions> options, ILogger<OpcUaSessionManager> logger, OpcUaTelemetry telemetry)
+    public OpcUaSessionManager(IOptions<OpcUaOptions> options, ILogger<OpcUaSessionManager> logger, OpcUaTelemetry telemetry, OutageJournal journal)
     {
+        _journal = journal;
         _options = options.Value;
         _logger = logger;
         _telemetry = telemetry;
@@ -87,10 +90,17 @@ public sealed class OpcUaSessionManager : IHostedService, IAsyncDisposable
             }
 
             _session = await CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+            _journal.ReportUp(OutageSource.OpcUa, "Session OPC UA ouverte");
             return _session;
         }
-        catch (Exception ex) when (ex is not OpcUaUnavailableException and not OperationCanceledException)
+        catch (OpcUaUnavailableException ex)
         {
+            _journal.ReportDown(OutageSource.OpcUa, ex.Message);
+            throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _journal.ReportDown(OutageSource.OpcUa, $"Connexion impossible à {_options.EndpointUrl} : {ex.Message}");
             throw new OpcUaUnavailableException($"Impossible de se connecter à {_options.EndpointUrl} : {ex.Message}", ex);
         }
         finally
@@ -154,6 +164,7 @@ public sealed class OpcUaSessionManager : IHostedService, IAsyncDisposable
             }
 
             _logger.LogWarning("Perte de communication avec le serveur OPC UA ({Status}), reconnexion...", e.Status);
+            _journal.ReportDown(OutageSource.OpcUa, $"Keep-alive en échec : {e.Status}");
             var state = _reconnectHandler.BeginReconnect(session, _options.ReconnectPeriodMs, OnReconnectComplete);
             if (state == SessionReconnectHandler.ReconnectState.Triggered)
             {
@@ -179,7 +190,15 @@ public sealed class OpcUaSessionManager : IHostedService, IAsyncDisposable
                 newSession.KeepAlive += OnKeepAlive;
             }
 
-            _logger.LogInformation("Reconnexion OPC UA terminée.");
+            if (_session is { Connected: true })
+            {
+                _journal.ReportUp(OutageSource.OpcUa, "Reconnexion automatique");
+                _logger.LogInformation("Reconnexion OPC UA terminée.");
+            }
+            else
+            {
+                _logger.LogWarning("Reconnexion OPC UA abandonnée, nouvelle session à la prochaine demande.");
+            }
         }
     }
 

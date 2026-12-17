@@ -1,0 +1,111 @@
+@page "/interruptions"
+@implements IDisposable
+@inject GatewayClient Api
+
+<PageTitle>Interruptions</PageTitle>
+<h1>Journal des interruptions</h1>
+
+<section class="card">
+    <h2>En cours (GET /api/acquisition/outages/active)</h2>
+    <div class="row">
+        <button @onclick="LoadActive">Actualiser</button>
+        <label class="inline"><input type="checkbox" @bind="AutoRefresh" /> actualiser toutes les 5 s</label>
+        @if (_activeAt is { } at) { <span class="muted">mis à jour à @at.ToString("T")</span> }
+    </div>
+    @if (_active is null) { }
+    else if (_active.Count == 0)
+    {
+        <p><span class="badge good">Aucune interruption en cours</span> : OPC UA et IRIS sont joignables.</p>
+    }
+    else
+    {
+        <OutageTable Outages="_active" />
+    }
+</section>
+
+<section class="card">
+    <h2>Historique (GET /api/acquisition/outages)</h2>
+    <div class="row">
+        <label>Depuis (heure locale)<input type="datetime-local" @bind="_from" /></label>
+        <label>Jusqu'à<input type="datetime-local" @bind="_to" /></label>
+        @foreach (var s in Sources)
+        {
+            <label class="inline"><input type="checkbox" checked="@_sources.Contains(s)" @onchange="e => Toggle(s, (bool)e.Value!)" /> @Outage.SourceLabel(s)</label>
+        }
+        <button @onclick="Load">Afficher</button>
+    </div>
+    <p class="hint">
+        OPC UA : session perdue, aucune valeur reçue. IRIS : base injoignable, échantillons gardés en mémoire puis écrits (pas de perte).
+        API arrêtée : du dernier signe de vie au redémarrage. Échantillons perdus : tampon plein, la période couvre leurs horodatages.
+    </p>
+    @if (_outages is not null)
+    {
+        <p>
+            @_outages.Count interruption(s)
+            @foreach (var g in _outages.GroupBy(o => o.Source))
+            {
+                <span class="muted"> · @Outage.SourceLabel(g.Key) : @g.Count(), @Outage.FormatDuration(g.Sum(o => o.DurationSeconds))</span>
+            }
+        </p>
+        @if (_outages.Count > 0) { <OutageTable Outages="_outages" /> }
+    }
+</section>
+
+<ApiResultView Result="_result" ShowBody="false" />
+
+@code {
+    private static readonly string[] Sources = ["OpcUa", "Iris", "Service", "DataLoss"];
+
+    private List<Outage>? _active;
+    private DateTime? _activeAt;
+    private List<Outage>? _outages;
+    private DateTime _from = DateTime.Now.AddDays(-7);
+    private DateTime _to = DateTime.Now;
+    private readonly HashSet<string> _sources = [.. Sources];
+    private ApiResult? _result;
+    private Timer? _timer;
+    private bool _autoRefresh;
+
+    private bool AutoRefresh
+    {
+        get => _autoRefresh;
+        set
+        {
+            _autoRefresh = value;
+            _timer?.Dispose();
+            _timer = value ? new Timer(_ => InvokeAsync(async () => { await LoadActive(); StateHasChanged(); }), null, 0, 5_000) : null;
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadActive();
+        await Load();
+    }
+
+    private void Toggle(string source, bool on)
+    {
+        if (on) { _sources.Add(source); } else { _sources.Remove(source); }
+    }
+
+    private async Task LoadActive()
+    {
+        var r = await Api.GetAsync("api/acquisition/outages/active");
+        if (!r.IsSuccess) { _result = r; }
+        _active = r.IsSuccess ? r.Json.Items().Select(Outage.From).ToList() : null;
+        _activeAt = DateTime.Now;
+    }
+
+    private async Task Load()
+    {
+        _to = _to < _from ? _from : _to;
+        var query = GatewayClient.Query(
+            new (string, object?)[] { ("from", _from.ToUniversalTime().ToString("O")), ("to", _to.ToUniversalTime().ToString("O")) }
+                .Concat(_sources.Count < Sources.Length ? GatewayClient.Repeat("source", _sources) : [])
+                .ToArray());
+        _result = await Api.GetAsync("api/acquisition/outages" + query);
+        _outages = _result.IsSuccess ? _result.Json.Items().Select(Outage.From).OrderByDescending(o => o.Start).ToList() : null;
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

@@ -1,0 +1,165 @@
+@page "/historique"
+@inject GatewaySession Session
+@inject GatewayClient Api
+
+<PageTitle>Historique décompressé</PageTitle>
+<h1>Historique décompressé (GET /api/acquisition/history)</h1>
+
+<section class="card">
+    <p class="hint">
+        La série part de la dernière valeur connue avant « Depuis », chaque valeur est maintenue jusqu'au changement suivant (deadband).
+        Les interruptions (perte OPC UA, API arrêtée, échantillons perdus) ne sont pas comblées : la courbe est coupée et une bande rouge (Gap) s'affiche.
+    </p>
+    <div class="row">
+        <label>NodeId
+            <input type="text" class="wide" list="history-nodes" @bind="_nodeId" />
+            <datalist id="history-nodes">@foreach (var n in _knownNodes) { <option value="@n" /> }</datalist>
+        </label>
+        <label>Depuis (heure locale)<input type="datetime-local" step="1" @bind="_from" /></label>
+        <label>Jusqu'à<input type="datetime-local" step="1" @bind="_to" /></label>
+    </div>
+    <div class="row">
+        <label>Mode
+            <select @bind="_mode">
+                <option value="changes">Un point par changement (escalier)</option>
+                <option value="step">Pas fixe (stepMs)</option>
+            </select>
+        </label>
+        @if (_mode == "step")
+        {
+            <label>stepMs<input type="number" min="1" @bind="_stepMs" /></label>
+        }
+        <label class="inline"><input type="checkbox" @bind="_includeIris" /> coupures IRIS = trous (includeIrisOutages)</label>
+        <button @onclick="Load">Afficher</button>
+        <button class="secondary" @onclick="() => Preset(1)">1 h</button>
+        <button class="secondary" @onclick="() => Preset(24)">24 h</button>
+        <button class="secondary" @onclick="() => Preset(24 * 7)">7 j</button>
+    </div>
+</section>
+
+@if (_loaded)
+{
+    <section class="card">
+        <h2>@_nodeId</h2>
+        <p>
+            @_sampleCount échantillon(s) enregistré(s) sur la période · @_points.Count point(s) ·
+            @_points.Count(p => p.Quality == "Gap") point(s) en interruption · @_outages.Count interruption(s)
+            @if (_truncated) { <span class="badge warn">tronqué : la série s'arrête au @_toUtc.ToLocalTime().ToString("G")</span> }
+        </p>
+        @if (_points.Count > 0 && _points.All(p => p.Value is null) && _points.Any(p => p.TextValue is not null))
+        {
+            <p class="hint">Valeurs non numériques : voir le tableau ci-dessous.</p>
+        }
+        <HistoryChart Points="_points" Outages="_outages" From="_fromUtc" To="_toUtc" />
+
+        @if (_outages.Count > 0)
+        {
+            <h2 style="margin-top:1rem">Interruptions de la période</h2>
+            <OutageTable Outages="_outages" />
+        }
+
+        <details style="margin-top:1rem">
+            <summary>Points (@_points.Count)</summary>
+            <table class="grid">
+                <thead><tr><th>Instant</th><th>Valeur</th><th>Qualité</th><th>Échantillon d'origine</th></tr></thead>
+                <tbody>
+                    @foreach (var p in _points.Take(1000))
+                    {
+                        <tr>
+                            <td>@p.Time.ToLocalTime().ToString("G")</td>
+                            <td class="value">@(p.Value?.ToString() ?? p.TextValue)</td>
+                            <td><span class="badge @QualityClass(p.Quality)">@p.Quality</span></td>
+                            <td>@(p.SampleTime is { } st ? st.ToLocalTime().ToString("G") + (p.IsSample ? "" : " (maintenue)") : "")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (_points.Count > 1000) { <p class="hint">Seuls les 1000 premiers points sont listés.</p> }
+        </details>
+    </section>
+}
+
+<ApiResultView Result="_result" ShowBody="false" />
+
+@code {
+    [SupplyParameterFromQuery(Name = "nodeId")] public string? NodeIdParameter { get; set; }
+
+    private string _nodeId = string.Empty;
+    private List<string> _knownNodes = [];
+    private DateTime _from = DateTime.Now.AddHours(-1);
+    private DateTime _to = DateTime.Now;
+    private string _mode = "changes";
+    private int _stepMs = 60_000;
+    private bool _includeIris;
+
+    private bool _loaded;
+    private List<HistoryPoint> _points = [];
+    private List<Outage> _outages = [];
+    private DateTime _fromUtc, _toUtc;
+    private int _sampleCount;
+    private bool _truncated;
+    private ApiResult? _result;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _nodeId = Session.Options.DefaultNodeIds.FirstOrDefault() ?? string.Empty;
+        // Propose les nœuds acquis (si l'API d'acquisition répond).
+        // Nœuds retirés compris : leur historique reste consultable.
+        var nodes = await Api.GetAsync("api/acquisition/nodes?includeRemoved=true");
+        if (nodes.IsSuccess)
+        {
+            _knownNodes = nodes.Json.Items().Select(n => n.Str("nodeId")).Where(n => n.Length > 0).ToList();
+            if (_knownNodes.Count > 0 && !_knownNodes.Contains(_nodeId))
+            {
+                _nodeId = _knownNodes[0];
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(NodeIdParameter))
+        {
+            _nodeId = NodeIdParameter;
+            await Load();
+        }
+    }
+
+    private async Task Preset(int hours)
+    {
+        _to = DateTime.Now;
+        _from = _to.AddHours(-hours);
+        if (_mode == "step")
+        {
+            _stepMs = Math.Max(1_000, hours * 3_600_000 / 500); // ~500 points
+        }
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        _result = await Api.GetAsync("api/acquisition/history" + GatewayClient.Query(
+            ("nodeId", _nodeId.Trim()),
+            ("from", _from.ToUniversalTime().ToString("O")),
+            ("to", _to.ToUniversalTime().ToString("O")),
+            ("stepMs", _mode == "step" ? _stepMs : null),
+            ("includeIrisOutages", _includeIris ? "true" : null)));
+
+        _loaded = false;
+        if (!_result.IsSuccess || _result.Json is not { } json)
+        {
+            return;
+        }
+        _points = json.Prop("points").Items().Select(HistoryPoint.From).ToList();
+        _outages = json.Prop("outages").Items().Select(Outage.From).ToList();
+        _fromUtc = HistoryPoint.ParseTime(json.Str("fromUtc")) ?? _from.ToUniversalTime();
+        _toUtc = HistoryPoint.ParseTime(json.Str("toUtc")) ?? _to.ToUniversalTime();
+        _sampleCount = int.TryParse(json.Str("sampleCount"), out var c) ? c : 0;
+        _truncated = json.Bool("truncated");
+        _loaded = true;
+    }
+
+    private static string QualityClass(string q) => q switch
+    {
+        "Good" => "good",
+        "Uncertain" or "Bad" => "warn",
+        "Gap" => "bad",
+        _ => "",
+    };
+}

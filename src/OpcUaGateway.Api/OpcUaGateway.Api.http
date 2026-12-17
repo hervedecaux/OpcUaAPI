@@ -71,6 +71,18 @@ GET {{base}}/api/acquisition/status
 ### Acquisition : export CSV de la dernière heure
 GET {{base}}/api/acquisition/samples?nodeId={{demo}}Demo.Temperature&format=csv
 
+### Acquisition : historique décompressé de la dernière heure, un point par minute
+GET {{base}}/api/acquisition/history?nodeId={{demo}}Demo.Temperature&stepMs=60000
+
+### Acquisition : historique décompressé, un point par changement (tracé en escalier)
+GET {{base}}/api/acquisition/history?nodeId={{demo}}Demo.Temperature
+
+### Acquisition : journal des interruptions des 7 derniers jours
+GET {{base}}/api/acquisition/outages
+
+### Acquisition : interruptions en cours
+GET {{base}}/api/acquisition/outages/active
+
 ### Acquisition : retirer un nœud
 DELETE {{base}}/api/acquisition/nodes?nodeId={{demo}}Demo.Counter
 

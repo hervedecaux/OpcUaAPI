@@ -1,0 +1,177 @@
+@* Graphe SVG d'un historique décompressé, sans bibliothèque JavaScript :
+   - courbe en escalier (valeur maintenue jusqu'au changement suivant), pointillée si la qualité est Uncertain ;
+   - la courbe est coupée là où la valeur est inconnue, avec une bande colorée sous l'axe (Gap, Bad, NoData) ;
+   - les interruptions du journal sont grisées (survol : source et cause) ;
+   - un point marque chaque échantillon réellement enregistré. *@
+@using System.Globalization
+
+@if (Points.Count == 0)
+{
+    <p class="muted">Aucun point.</p>
+}
+else
+{
+    <svg class="history-chart" viewBox="0 0 @W @H" role="img">
+        @* Interruptions du journal *@
+        @foreach (var o in Outages)
+        {
+            var x1 = X(Max(o.Start, From));
+            var x2 = X(Min(o.End ?? To, To));
+            if (x2 >= x1)
+            {
+                <rect class="outage outage-@o.Source.ToLowerInvariant()" x="@F(x1)" y="@Top" width="@F(Math.Max(1, x2 - x1))" height="@F(PlotH)">
+                    <title>@Outage.SourceLabel(o.Source) : @o.Start.ToLocalTime().ToString("G") → @(o.End?.ToLocalTime().ToString("G") ?? "en cours") (@Outage.FormatDuration(o.DurationSeconds))&#10;@o.Cause</title>
+                </rect>
+            }
+        }
+
+        @* Grille et axes *@
+        @foreach (var (v, label) in YTicks())
+        {
+            <g>
+                <line class="grid-line" x1="@Left" x2="@(W - Right)" y1="@F(Y(v))" y2="@F(Y(v))" />
+                <text class="tick" x="@(Left - 6)" y="@F(Y(v) + 4)" text-anchor="end">@label</text>
+            </g>
+        }
+        @foreach (var (t, label) in XTicks())
+        {
+            <g>
+                <line class="grid-line" x1="@F(X(t))" x2="@F(X(t))" y1="@Top" y2="@(Top + PlotH)" />
+                <text class="tick" x="@F(X(t))" y="@(H - Bottom + 30)" text-anchor="middle">@label</text>
+            </g>
+        }
+        <line class="axis" x1="@Left" x2="@(W - Right)" y1="@(Top + PlotH)" y2="@(Top + PlotH)" />
+        <line class="axis" x1="@Left" x2="@Left" y1="@Top" y2="@(Top + PlotH)" />
+
+        @* Bandes de valeur inconnue sous l'axe *@
+        @foreach (var (x1, x2, quality) in UnknownBands())
+        {
+            <rect class="band band-@quality.ToLowerInvariant()" x="@F(x1)" y="@(Top + PlotH + 3)" width="@F(Math.Max(1, x2 - x1))" height="8">
+                <title>@QualityLabel(quality)</title>
+            </rect>
+        }
+
+        @* Courbes *@
+        <path class="line good" d="@Path("Good")" />
+        <path class="line uncertain" d="@Path("Uncertain")" />
+        @if (Points.Count <= 2000)
+        {
+            @foreach (var p in Points.Where(p => p.IsSample && p.Value is not null))
+            {
+                <circle class="sample" cx="@F(X(p.Time))" cy="@F(Y(p.Value!.Value))" r="2.5"><title>@p.Time.ToLocalTime().ToString("G") : @p.Value</title></circle>
+            }
+        }
+    </svg>
+    <div class="chart-legend">
+        <span><i class="lg-line"></i>valeur (maintenue jusqu'au changement)</span>
+        <span><i class="lg-line dashed"></i>Uncertain</span>
+        <span><i class="lg-dot"></i>échantillon enregistré</span>
+        <span><i class="lg-box outage"></i>interruption du journal</span>
+        <span><i class="lg-box band-gap"></i>Gap</span>
+        <span><i class="lg-box band-bad"></i>Bad</span>
+        <span><i class="lg-box band-nodata"></i>NoData</span>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<HistoryPoint> Points { get; set; } = [];
+    [Parameter] public IReadOnlyList<Outage> Outages { get; set; } = [];
+    [Parameter, EditorRequired] public DateTime From { get; set; }
+    [Parameter, EditorRequired] public DateTime To { get; set; }
+
+    private const double W = 1000, H = 360, Left = 70, Right = 40, Top = 15, Bottom = 45;
+    private const double PlotW = W - Left - Right, PlotH = H - Top - Bottom;
+    private double _min, _max;
+
+    protected override void OnParametersSet()
+    {
+        var values = Points.Where(p => p.Value is not null).Select(p => p.Value!.Value).ToList();
+        if (values.Count == 0)
+        {
+            (_min, _max) = (0, 1);
+            return;
+        }
+        (_min, _max) = (values.Min(), values.Max());
+        var pad = _max > _min ? (_max - _min) * 0.08 : Math.Max(1, Math.Abs(_max) * 0.1);
+        (_min, _max) = (_min - pad, _max + pad);
+    }
+
+    private double X(DateTime t) => Left + PlotW * Math.Clamp((t - From).Ticks / (double)Math.Max(1, (To - From).Ticks), 0, 1);
+
+    private double Y(double v) => Top + PlotH * (1 - (v - _min) / (_max - _min));
+
+    private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static DateTime Max(DateTime a, DateTime b) => a > b ? a : b;
+
+    private static DateTime Min(DateTime a, DateTime b) => a < b ? a : b;
+
+    /// <summary>Fin du segment du point i : le point suivant, ou la fin de la période.</summary>
+    private DateTime EndOf(int i) => i + 1 < Points.Count ? Points[i + 1].Time : To;
+
+    /// <summary>Tracé en escalier des segments d'une qualité : horizontale sur le segment, verticale vers le suivant s'il est de même qualité.</summary>
+    private string Path(string quality)
+    {
+        var sb = new System.Text.StringBuilder();
+        var penDown = false;
+        for (var i = 0; i < Points.Count; i++)
+        {
+            var p = Points[i];
+            if (p.Quality != quality || p.Value is null)
+            {
+                penDown = false;
+                continue;
+            }
+            var y = F(Y(p.Value.Value));
+            sb.Append(penDown ? " L" : " M").Append(F(X(p.Time))).Append(',').Append(y);
+            sb.Append(" L").Append(F(X(EndOf(i)))).Append(',').Append(y);
+            penDown = true;
+        }
+        return sb.Length == 0 ? "M0,0" : sb.ToString();
+    }
+
+    private IEnumerable<(double X1, double X2, string Quality)> UnknownBands()
+    {
+        for (var i = 0; i < Points.Count; i++)
+        {
+            var q = Points[i].Quality;
+            if (q is "Gap" or "Bad" or "NoData")
+            {
+                var j = i;
+                while (j + 1 < Points.Count && Points[j + 1].Quality == q) { j++; }
+                yield return (X(Points[i].Time), X(EndOf(j)), q);
+                i = j;
+            }
+        }
+    }
+
+    private IEnumerable<(double Value, string Label)> YTicks()
+    {
+        const int n = 5;
+        for (var k = 0; k <= n; k++)
+        {
+            var v = _min + (_max - _min) * k / n;
+            yield return (v, v.ToString(Math.Abs(_max - _min) < 10 ? "0.##" : "0.#", CultureInfo.CurrentCulture));
+        }
+    }
+
+    private IEnumerable<(DateTime Time, string Label)> XTicks()
+    {
+        const int n = 6;
+        var span = To - From;
+        var format = span.TotalDays > 2 ? "dd/MM HH:mm" : span.TotalHours > 1 ? "HH:mm" : "HH:mm:ss";
+        for (var k = 0; k <= n; k++)
+        {
+            var t = From + span * k / n;
+            yield return (t, t.ToLocalTime().ToString(format, CultureInfo.CurrentCulture));
+        }
+    }
+
+    private static string QualityLabel(string q) => q switch
+    {
+        "Gap" => "Interruption : valeur inconnue jusqu'au prochain échantillon",
+        "Bad" => "Échantillon de mauvaise qualité : valeur inconnue",
+        "NoData" => "Aucun échantillon avant ce point",
+        _ => q,
+    };
+}

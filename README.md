@@ -32,6 +32,8 @@ Petite application Blazor Server (.NET 10) qui exerce toutes les fonctions de l'
 | Temps réel SSE | `GET /api/subscriptions/stream`, au choix par le client .NET (HttpClient) ou par le navigateur (`EventSource` + `?apiKey=`) |
 | Temps réel SignalR | hub `/hubs/opcua` : `Subscribe`, `SubscribeEquipment`, `Unsubscribe`, `UnsubscribeAll`, `GetSubscriptions`, `Read`, `Write`, messages `DataChange`, reconnexion automatique ; clé par en-tête, `?apiKey=` ou `accessTokenFactory` ; transport au choix ; `GET /api/subscriptions/hub` |
 | Acquisition IRIS | `GET status`, `GET/PUT/DELETE nodes`, `PUT nodes/batch`, `GET samples` (JSON et CSV) |
+| Historique (graphe) | `GET /api/acquisition/history` : graphe SVG en escalier, interruptions grisées, trous (`Gap`, `Bad`, `NoData`) marqués sous l'axe, mode changements ou pas fixe |
+| Interruptions | `GET /api/acquisition/outages/active` (actualisation automatique) et `GET /api/acquisition/outages` (période, filtre par source, totaux) |
 
 Chaque appel affiche la requête, le statut HTTP, la durée et la réponse JSON. Les paramètres (URL, clé) valent pour un onglet :
 deux onglets permettent de comparer une clé lecture seule et une clé lecture/écriture, ou de vérifier qu'un nœud SignalR
@@ -118,6 +120,9 @@ La publication Release écrit `ASPNETCORE_ENVIRONMENT=Production` dans le `web.c
 | GET | `/api/acquisition/status` | État de l'acquisition (compteurs, tampon, erreurs, état par nœud) |
 | GET / PUT / DELETE | `/api/acquisition/nodes` | Liste des nœuds enregistrés en base (ajout, modification, retrait) |
 | GET | `/api/acquisition/samples?nodeId=...&from=...&to=...&format=csv` | Export des échantillons enregistrés |
+| GET | `/api/acquisition/history?nodeId=...&from=...&to=...&stepMs=60000` | Historique décompressé (trous deadband reconstitués, interruptions signalées), prêt pour un graphe |
+| GET | `/api/acquisition/outages?from=...&to=...&source=OpcUa` | Journal des interruptions (OPC UA, IRIS, arrêt de l'API, pertes d'échantillons) |
+| GET | `/api/acquisition/outages/active` | Interruptions en cours |
 | GET | `/health` | Healthy / Degraded (reconnexion) / Unhealthy |
 
 **NodeId** : `ns=2;s=Machine.Temp`, `i=2258`, ou `nsu=<uri de l'espace de noms>;s=Machine.Temp`
@@ -366,8 +371,21 @@ PUT /api/acquisition/nodes
 
 - `deadbandType` : `None` (chaque changement), `Absolute` (seuil dans l'unité du tag) ou `Percent` (% de la plage EURange, si le tag la définit).
 - `enabled: false` suspend un nœud sans le supprimer. `PUT /api/acquisition/nodes/batch` accepte une liste.
-- `DELETE /api/acquisition/nodes?nodeId=...` arrête le monitoring ; l'historique est conservé.
+- `DELETE /api/acquisition/nodes?nodeId=...` retire le nœud de l'acquisition **sans le supprimer** : la ligne `AcqNode` est gardée
+  (`Enabled = 0`, `RemovedUtc` renseigné), ses échantillons restent consultables par NodeId (`samples`, `history`) et un
+  `PUT` du même NodeId le réactive avec la même clé. Un échantillon `BadOutOfService` est enregistré au retrait (et à la
+  désactivation par `enabled: false`) : l'historique décompressé ne prolonge pas la dernière valeur au-delà de l'arrêt.
+  `GET /api/acquisition/nodes?includeRemoved=true` liste aussi les nœuds retirés.
+- `DELETE /api/acquisition/nodes?nodeId=...&purge=true` supprime définitivement le nœud **et** ses échantillons.
+- Échantillons orphelins (nœuds supprimés physiquement par une version précédente) : `GET /api/acquisition/orphans` les liste
+  par ancienne clé, `POST /api/acquisition/orphans/{nodeKey}/attach?nodeId=...` les rattache à un nœud existant
+  (au besoin, le créer d'abord par `PUT` avec `enabled: false`).
 - `GET /api/acquisition/status` indique pour chaque nœud s'il est accepté par le serveur (`BadNodeIdUnknown` si le tag n'existe pas).
+- `samplingIntervalMs` est la période d'enregistrement : l'API n'écrit pas plus d'une valeur par période. Un serveur OPC UA
+  peut en effet notifier plus souvent que la période demandée : Kepware transmet chaque nouvelle valeur lue sur l'équipement,
+  dont la scrutation peut être plus rapide (autre client sur le même tag, mode de scrutation de l'équipement autre que
+  *Respect client-specified scan rate*). Si le serveur révise la période, un avertissement est journalisé et
+  `revisedSamplingIntervalMs` apparaît dans `GET /api/acquisition/status`.
 - Ces routes de modification exigent une clé d'API en lecture-écriture.
 
 **Schéma IRIS** (créé automatiquement au démarrage, schéma SQL configurable via `Acquisition:Schema`) :
@@ -375,7 +393,8 @@ PUT /api/acquisition/nodes
 ```sql
 CREATE TABLE OpcUa.AcqNode (
     NodeKey INTEGER IDENTITY, NodeId VARCHAR(1024) COLLATE EXACT NOT NULL UNIQUE, DisplayName VARCHAR(256),
-    SamplingIntervalMs INTEGER, DeadbandType VARCHAR(16), DeadbandValue DOUBLE, Enabled BIT, CreatedUtc POSIXTIME)
+    SamplingIntervalMs INTEGER, DeadbandType VARCHAR(16), DeadbandValue DOUBLE, Enabled BIT, CreatedUtc POSIXTIME,
+    RemovedUtc POSIXTIME)          -- retrait de l'acquisition (colonne ajoutée automatiquement sur une base existante)
 
 CREATE TABLE OpcUa.Sample (
     NodeKey    INTEGER NOT NULL,     -- référence AcqNode.NodeKey
@@ -406,6 +425,67 @@ purge ou archivage périodique des anciennes données, et IntegratedML ou Embedd
 **Export** : `GET /api/acquisition/samples?nodeId=...&from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&format=csv`
 (JSON par défaut, 100 000 lignes maximum par appel, paramètre `limit`).
 
+### Journal des interruptions (`OpcUa.ConnectionLog`)
+
+En deadband, l'absence d'échantillon signifie « la valeur n'a pas bougé »... sauf si l'acquisition était interrompue.
+Pour ne pas confondre les deux, chaque interruption est enregistrée avec son début, sa fin, sa durée, sa source et sa cause :
+
+| Source | Détection | Fin |
+|---|---|---|
+| `OpcUa` | keep-alive en échec, connexion impossible | reconnexion automatique ou nouvelle session |
+| `Iris` | échec de connexion ou d'écriture (échantillons, journal, signe de vie toutes les 15 s) | première écriture réussie |
+| `Service` | API arrêtée : du dernier signe de vie (`OpcUa.ServiceState`) au redémarrage ; la cause distingue arrêt propre et arrêt inattendu (plantage, recyclage IIS) | redémarrage |
+| `DataLoss` | échantillons perdus (tampon plein pendant une longue coupure IRIS, arrêt avec la base indisponible) ; la période couvre leurs horodatages | |
+
+Les interruptions sont gardées en mémoire et écrites dès que la base répond : une coupure IRIS est enregistrée à son retour.
+Une ligne avec `EndTime` NULL est une interruption en cours ; au redémarrage, celles restées ouvertes sont clôturées au dernier signe de vie.
+Une coupure IRIS seule ne fait pas perdre de données (tampon mémoire) : seules les pertes effectives apparaissent en `DataLoss`.
+
+```sql
+CREATE TABLE OpcUa.ConnectionLog (
+    EventId VARCHAR(36) NOT NULL UNIQUE, SourceName VARCHAR(16) NOT NULL,   -- OpcUa, Iris, Service, DataLoss
+    StartTime POSIXTIME NOT NULL, EndTime POSIXTIME, DurationSec DOUBLE,
+    Cause VARCHAR(2000), EndCause VARCHAR(2000))
+CREATE INDEX ConnectionLogStartIdx ON OpcUa.ConnectionLog (StartTime)
+CREATE TABLE OpcUa.ServiceState (StateKey INTEGER NOT NULL UNIQUE, LastAliveTime POSIXTIME NOT NULL, CleanShutdown BIT NOT NULL)
+```
+
+Ces tables sont créées au démarrage si elles n'existent pas (aucune migration à faire sur une base existante).
+Consultation : `GET /api/acquisition/outages?from=...&to=...` (7 derniers jours par défaut, filtre `source` répétable)
+et `GET /api/acquisition/outages/active`.
+
+### Historique décompressé (`/api/acquisition/history`)
+
+`GET /api/acquisition/history?nodeId=...&from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z[&stepMs=60000]`
+
+- **Valeur initiale** : la série démarre avec la dernière valeur enregistrée avant `from` (`NoData` s'il n'y en a pas).
+- **Maintien deadband** : chaque valeur est maintenue jusqu'au changement suivant.
+- **Interruptions** : à partir du début d'une interruption `OpcUa`, `Service` ou `DataLoss`, la valeur n'est **pas** maintenue :
+  qualité `Gap`, valeur `null`, jusqu'au prochain échantillon (à la reconnexion, le serveur renvoie la valeur courante).
+  Un échantillon reçu pendant l'interruption (valeurs mises en file par le serveur) fait foi.
+  `includeIrisOutages=true` traite aussi les coupures IRIS comme des trous.
+- **Qualité** : `Good`, `Uncertain` (valeur gardée), `Bad` (échantillon de mauvaise qualité, valeur inconnue), `Gap`, `NoData`.
+- **Sans `stepMs`** : un point par changement d'état plus un point final à `to`, à tracer en escalier (*step-after*).
+  **Avec `stepMs`** : un point tous les `stepMs` de `from` (inclus) à `to` (exclu), 100 000 points maximum.
+- `sampleTime` donne l'horodatage de l'échantillon d'origine (différent de `time` quand la valeur est maintenue).
+- `outages` liste les interruptions de la période, pour les afficher en zones grisées.
+- Au-delà de 500 000 échantillons sur la période, `truncated` vaut `true` et la série s'arrête à `toUtc` (relancer à partir de là).
+
+```json
+{ "nodeId": "ns=2;s=Four.Temperature", "fromUtc": "2026-12-01T00:00:00Z", "toUtc": "2026-12-01T01:00:00Z",
+  "stepMs": 600000, "sampleCount": 2, "truncated": false,
+  "points": [
+    { "time": "2026-12-01T00:00:00Z", "value": 182.5, "quality": "Good", "sampleTime": "2026-11-30T23:41:12Z" },
+    { "time": "2026-12-01T00:10:00Z", "value": 183.1, "quality": "Good", "sampleTime": "2026-12-01T00:04:55Z" },
+    { "time": "2026-12-01T00:20:00Z", "quality": "Gap" },
+    { "time": "2026-12-01T00:30:00Z", "value": 181.9, "quality": "Good", "sampleTime": "2026-12-01T00:27:03Z" } ],
+  "outages": [ { "source": "OpcUa", "startUtc": "2026-12-01T00:15:20Z", "endUtc": "2026-12-01T00:27:01Z",
+                 "durationSeconds": 701, "cause": "Keep-alive en échec : BadNoCommunication", "endCause": "Reconnexion automatique" } ] }
+```
+
+Les valeurs `null` coupent la courbe dans la plupart des bibliothèques de graphes (Chart.js `spanGaps: false`,
+Plotly `connectgaps: false`, Telerik/Kendo `missingValues: "gap"`). Client C# : `IAcquisitionClient.HistoryAsync(...)`.
+
 **Configuration** (section `Acquisition`) :
 
 | Clé | Défaut | Rôle |
@@ -416,6 +496,9 @@ purge ou archivage périodique des anciennes données, et IntegratedML ou Embedd
 | `BatchSize` / `FlushIntervalMs` | 500 / 1000 | Taille et délai max d'un lot |
 | `MaxBufferSize` | 200000 | Tampon mémoire si IRIS est indisponible |
 | `PublishingIntervalMs` / `QueueSize` | 1000 / 100 | Abonnement OPC UA (la file par nœud évite de perdre des valeurs entre deux publications) |
+| `EnforceSamplingInterval` | `true` | Au plus une valeur enregistrée par période d'échantillonnage du nœud, même si le serveur notifie plus souvent (la plus récente de la période est gardée, avec son horodatage ; un changement de qualité passe tout de suite) |
+| `HeartbeatIntervalMs` | 15000 | Signe de vie de l'API dans `OpcUa.ServiceState` (précision des interruptions `Service`, détection des coupures IRIS) |
+| `MaxHistorySamples` / `MaxHistoryPoints` | 500000 / 100000 | Limites de `/api/acquisition/history` |
 
 Le compte IRIS doit pouvoir créer des tables dans le schéma au premier démarrage (ou créer les tables à l'avance
 avec le script ci-dessus), puis lire et écrire dedans. Comme pour l'API, la chaîne de connexion se met en
@@ -537,8 +620,10 @@ src/OpcUaGateway.Api
 │   └── OpcUaHealthCheck          /health
 ├── Acquisition/
 │   ├── AcquisitionService        abonnement d'acquisition, tampon, écriture par lots, supervision
-│   ├── ISampleStore              contrat de stockage (autre base possible)
-│   └── IrisSampleStore           implémentation InterSystems IRIS (ADO.NET)
+│   ├── ISampleStore              contrats de stockage : échantillons, journal des interruptions (autre base possible)
+│   ├── IrisSampleStore           implémentation InterSystems IRIS (ADO.NET)
+│   ├── OutageJournal             journal des interruptions (OPC UA, IRIS, arrêt de l'API, pertes), signe de vie
+│   └── HistoryDecompressor       reconstitution des trous deadband en tenant compte des interruptions
 ├── Realtime/
 │   ├── OpcUaHub                  hub SignalR /hubs/opcua (abonnement à la volée, lecture, écriture)
 │   └── SharedSubscriptionManager abonnement OPC UA partagé, compteur de références par nœud, supervision
@@ -549,6 +634,7 @@ src/OpcUaGateway.Contracts  DTO, contrat du hub SignalR, format SSE (package NuG
 src/OpcUaGateway.Client     client typé : REST généré par NSwag, SSE, SignalR (package NuGet)
 openapi/                    spec OpenAPI générée au build (versionnée)
 samples/OpcUaGateway.ClientSample  exemple d'application consommatrice
+tests/OpcUaGateway.Api.Tests tests unitaires (décompression, journal) : dotnet test
 tools/OpcUaDemoServer       serveur OPC UA de test (variables simulées + méthode Add)
 tools/OpcUaGateway.TestApp  application Blazor de test de l'API (REST, SSE, SignalR)
 ```

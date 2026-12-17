@@ -13,7 +13,7 @@
 
     <!-- Métadonnées NuGet -->
     <PackageId>OpcUaGateway.Contracts</PackageId>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Authors>OpcUaGateway</Authors>
     <Description>Contrats de l'API OPC UA Gateway : DTO REST, contrat du hub SignalR /hubs/opcua et format du flux SSE.</Description>
     <PackageTags>opcua;signalr;sse;contracts</PackageTags>
