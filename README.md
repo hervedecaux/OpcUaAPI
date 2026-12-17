@@ -373,6 +373,11 @@ PUT /api/acquisition/nodes
 - `enabled: false` suspend un nœud sans le supprimer. `PUT /api/acquisition/nodes/batch` accepte une liste.
 - `DELETE /api/acquisition/nodes?nodeId=...` arrête le monitoring ; l'historique est conservé.
 - `GET /api/acquisition/status` indique pour chaque nœud s'il est accepté par le serveur (`BadNodeIdUnknown` si le tag n'existe pas).
+- `samplingIntervalMs` est la période d'enregistrement : l'API n'écrit pas plus d'une valeur par période. Un serveur OPC UA
+  peut en effet notifier plus souvent que la période demandée : Kepware transmet chaque nouvelle valeur lue sur l'équipement,
+  dont la scrutation peut être plus rapide (autre client sur le même tag, mode de scrutation de l'équipement autre que
+  *Respect client-specified scan rate*). Si le serveur révise la période, un avertissement est journalisé et
+  `revisedSamplingIntervalMs` apparaît dans `GET /api/acquisition/status`.
 - Ces routes de modification exigent une clé d'API en lecture-écriture.
 
 **Schéma IRIS** (créé automatiquement au démarrage, schéma SQL configurable via `Acquisition:Schema`) :
@@ -482,6 +487,7 @@ Plotly `connectgaps: false`, Telerik/Kendo `missingValues: "gap"`). Client C# : 
 | `BatchSize` / `FlushIntervalMs` | 500 / 1000 | Taille et délai max d'un lot |
 | `MaxBufferSize` | 200000 | Tampon mémoire si IRIS est indisponible |
 | `PublishingIntervalMs` / `QueueSize` | 1000 / 100 | Abonnement OPC UA (la file par nœud évite de perdre des valeurs entre deux publications) |
+| `EnforceSamplingInterval` | `true` | Au plus une valeur enregistrée par période d'échantillonnage du nœud, même si le serveur notifie plus souvent (la plus récente de la période est gardée, avec son horodatage ; un changement de qualité passe tout de suite) |
 | `HeartbeatIntervalMs` | 15000 | Signe de vie de l'API dans `OpcUa.ServiceState` (précision des interruptions `Service`, détection des coupures IRIS) |
 | `MaxHistorySamples` / `MaxHistoryPoints` | 500000 / 100000 | Limites de `/api/acquisition/history` |
 

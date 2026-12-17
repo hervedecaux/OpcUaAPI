@@ -66,4 +66,10 @@ public sealed record AcquisitionStatusDto(
     IReadOnlyList<NodeStateDto> Nodes);
 
 /// <summary>État d'un nœud d'acquisition.</summary>
-public sealed record NodeStateDto(string NodeId, bool Monitored, string? Status, long SamplesReceived, DateTime? LastSampleUtc);
+/// <param name="NodeId">NodeId du nœud.</param>
+/// <param name="Monitored">Accepté par le serveur et suivi.</param>
+/// <param name="Status">Good, code OPC UA de refus, "En attente" ou "Désactivé".</param>
+/// <param name="SamplesReceived">Notifications reçues du serveur (avant application de la période côté API).</param>
+/// <param name="LastSampleUtc">Réception de la dernière notification.</param>
+/// <param name="RevisedSamplingIntervalMs">Période d'échantillonnage retenue par le serveur OPC UA (peut différer de la demande).</param>
+public sealed record NodeStateDto(string NodeId, bool Monitored, string? Status, long SamplesReceived, DateTime? LastSampleUtc, double? RevisedSamplingIntervalMs = null);

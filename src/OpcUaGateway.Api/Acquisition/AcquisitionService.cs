@@ -65,6 +65,12 @@ public sealed class AcquisitionService : BackgroundService
         public MonitoredItem? Item { get; set; }
         public long Received;
         public DateTime? LastSampleUtc { get; set; }
+
+        // Respect de la période d'échantillonnage côté API (voir OnSample).
+        public readonly object Gate = new();
+        public DateTime? LastWrittenUtc;
+        public Sample? Pending;
+        public bool LastWrittenGood;
     }
 
     // ---------- API publique (utilisée par le contrôleur) ----------
@@ -85,6 +91,7 @@ public sealed class AcquisitionService : BackgroundService
                     _subscription.RemoveItem(state.Item);
                     state.Item = null;
                 }
+                ResetPacing(state);
                 if (saved.Enabled)
                 {
                     state.Item = CreateItem(_subscriptionSession!, state);
@@ -94,6 +101,10 @@ public sealed class AcquisitionService : BackgroundService
                     }
                 }
                 await _subscription.ApplyChangesAsync(ct);
+                if (state.Item is { Created: true } added && !ServiceResult.IsBad(added.Status.Error))
+                {
+                    LogRevision(added);
+                }
             }
         }
         finally
@@ -153,7 +164,8 @@ public sealed class AcquisitionService : BackgroundService
             s.Item is null ? (s.Node.Enabled ? "En attente" : "Désactivé")
                 : s.Item.Status.Error is { } err && ServiceResult.IsBad(err) ? OpcUaClientService.StatusCodeName(err.StatusCode) : "Good",
             Interlocked.Read(ref s.Received),
-            s.LastSampleUtc)).ToList();
+            s.LastSampleUtc,
+            s.Item is { Created: true } item ? item.Status.SamplingInterval : null)).ToList();
 
         return new AcquisitionStatusDto(
             _options.Enabled,
@@ -188,6 +200,7 @@ public sealed class AcquisitionService : BackgroundService
 
         await InitializeStoreAsync(stoppingToken);
         var writer = Task.Run(() => WriterLoopAsync(stoppingToken), CancellationToken.None);
+        var pacer = Task.Run(() => PendingLoopAsync(stoppingToken), CancellationToken.None);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -215,6 +228,8 @@ public sealed class AcquisitionService : BackgroundService
         }
 
         await DeleteSubscriptionAsync();
+        await pacer;
+        FlushPending(force: true); // Dernières valeurs retenues : enregistrées avant l'arrêt.
         _buffer.Writer.TryComplete();
         await writer; // Vide le tampon avant l'arrêt.
     }
@@ -295,6 +310,7 @@ public sealed class AcquisitionService : BackgroundService
 
             foreach (var state in _nodes.Values)
             {
+                ResetPacing(state); // La valeur initiale envoyée à la création est enregistrée tout de suite.
                 state.Item = state.Node.Enabled ? CreateItem(session, state) : null;
                 if (state.Item is not null)
                 {
@@ -308,6 +324,10 @@ public sealed class AcquisitionService : BackgroundService
             _subscriptionSession = session;
 
             var rejected = subscription.MonitoredItems.Where(i => ServiceResult.IsBad(i.Status.Error)).ToList();
+            foreach (var item in subscription.MonitoredItems.Except(rejected))
+            {
+                LogRevision(item);
+            }
             foreach (var item in rejected)
             {
                 _logger.LogWarning("Acquisition : nœud {NodeId} refusé par le serveur ({Status}).", item.DisplayName, item.Status.Error);
@@ -392,7 +412,95 @@ public sealed class AcquisitionService : BackgroundService
         Interlocked.Increment(ref _received);
         Interlocked.Increment(ref state.Received);
         state.LastSampleUtc = now;
-        _buffer.Writer.TryWrite(new Sample(state.Node.NodeKey, sourceTime, serverTime, num, text, dv.StatusCode.Code, StatusCode.IsGood(dv.StatusCode)));
+        var sample = new Sample(state.Node.NodeKey, sourceTime, serverTime, num, text, dv.StatusCode.Code, StatusCode.IsGood(dv.StatusCode));
+
+        // Période d'échantillonnage respectée côté API : un serveur OPC UA peut notifier plus souvent que la
+        // période demandée (Kepware transmet chaque nouvelle valeur lue sur l'équipement, dont la cadence de scrutation
+        // peut être plus rapide : autre client sur le même tag, mode de scrutation de l'équipement...).
+        // On enregistre au plus une valeur par période ; une valeur arrivée trop tôt est retenue et la plus récente
+        // est enregistrée en fin de période, avec son horodatage d'origine. Un changement de qualité passe tout de suite.
+        var interval = state.Node.SamplingIntervalMs;
+        if (_options.EnforceSamplingInterval && interval > 0)
+        {
+            lock (state.Gate)
+            {
+                if (state.LastWrittenUtc is { } last && sample.IsGood == state.LastWrittenGood
+                    && (now - last).TotalMilliseconds < interval - PacingToleranceMs)
+                {
+                    state.Pending = sample;
+                    return;
+                }
+                state.Pending = null;
+                state.LastWrittenUtc = now;
+                state.LastWrittenGood = sample.IsGood;
+            }
+        }
+        _buffer.Writer.TryWrite(sample);
+    }
+
+    /// <summary>Tolérance sur la période (gigue de publication du serveur).</summary>
+    private const int PacingToleranceMs = 250;
+
+    private static void ResetPacing(NodeState state)
+    {
+        lock (state.Gate)
+        {
+            state.LastWrittenUtc = null;
+            state.Pending = null;
+        }
+    }
+
+    /// <summary>Enregistre les valeurs retenues dont la période est écoulée.</summary>
+    private async Task PendingLoopAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(200, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            FlushPending(force: false);
+        }
+    }
+
+    private void FlushPending(bool force)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var state in _nodes.Values)
+        {
+            Sample? due = null;
+            lock (state.Gate)
+            {
+                if (state.Pending is { } pending
+                    && (force || state.LastWrittenUtc is not { } last || (now - last).TotalMilliseconds >= state.Node.SamplingIntervalMs - PacingToleranceMs))
+                {
+                    due = pending;
+                    state.Pending = null;
+                    state.LastWrittenUtc = now;
+                    state.LastWrittenGood = pending.IsGood;
+                }
+            }
+            if (due is not null)
+            {
+                _buffer.Writer.TryWrite(due);
+            }
+        }
+    }
+
+    /// <summary>Signale une période d'échantillonnage ou une file révisée par le serveur.</summary>
+    private void LogRevision(MonitoredItem item)
+    {
+        var requested = item.SamplingInterval;
+        var revised = item.Status.SamplingInterval;
+        if (Math.Abs(revised - requested) > 0.5 || item.Status.QueueSize != item.QueueSize)
+        {
+            _logger.LogWarning("Acquisition : {NodeId} : le serveur a révisé l'échantillonnage demandé ({Requested} ms) en {Revised} ms (file {Queue}).",
+                item.DisplayName, requested, revised, item.Status.QueueSize);
+        }
     }
 
     private string? ToText(DataValue dv, IServiceMessageContext? context)

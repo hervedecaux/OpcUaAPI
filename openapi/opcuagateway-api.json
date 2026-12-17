@@ -1237,22 +1237,33 @@
         "type": "object",
         "properties": {
           "nodeId": {
-            "type": "string"
+            "type": "string",
+            "description": "NodeId du nœud."
           },
           "monitored": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Accepté par le serveur et suivi."
           },
           "status": {
             "type": "string",
+            "description": "Good, code OPC UA de refus, \"En attente\" ou \"Désactivé\".",
             "nullable": true
           },
           "samplesReceived": {
             "type": "integer",
+            "description": "Notifications reçues du serveur (avant application de la période côté API).",
             "format": "int64"
           },
           "lastSampleUtc": {
             "type": "string",
+            "description": "Réception de la dernière notification.",
             "format": "date-time",
+            "nullable": true
+          },
+          "revisedSamplingIntervalMs": {
+            "type": "number",
+            "description": "Période d'échantillonnage retenue par le serveur OPC UA (peut différer de la demande).",
+            "format": "double",
             "nullable": true
           }
         },

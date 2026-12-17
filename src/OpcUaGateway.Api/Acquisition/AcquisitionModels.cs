@@ -32,6 +32,12 @@ public sealed class AcquisitionOptions
     /// <summary>Période de vérification de l'abonnement (recréé si la session OPC UA a été reconstruite).</summary>
     public int SupervisionIntervalMs { get; set; } = 5_000;
 
+    /// <summary>
+    /// Enregistre au plus une valeur par période d'échantillonnage du nœud, même si le serveur OPC UA notifie plus souvent
+    /// (la valeur la plus récente de la période est gardée, avec son horodatage). false : chaque notification est enregistrée.
+    /// </summary>
+    public bool EnforceSamplingInterval { get; set; } = true;
+
     /// <summary>Période d'écriture du signe de vie de l'API dans IRIS (table ServiceState). Au redémarrage, la période
     /// entre le dernier signe de vie et le démarrage est journalisée comme interruption (source Service).
     /// Sert aussi à détecter une perte de la base IRIS même quand aucun échantillon n'est écrit.</summary>
